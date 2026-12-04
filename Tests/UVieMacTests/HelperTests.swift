@@ -537,4 +537,35 @@ final class HelperTests: XCTestCase {
         XCTAssertEqual(tap.applyAutoCapitalize(to: "w"), "w",
                        "returning mid-sentence must not capitalize")
     }
+
+    func test_axResolveBase_afterIdleBackspaceInSameElement_preservesPrefix() {
+        XCTAssertEqual(
+            AXTextInjector.resolveBase(
+                current: "việt na",
+                previous: "",
+                lastWritten: "việt nam",
+                sameElement: true
+            ),
+            .field("việt na")
+        )
+    }
+
+    func test_utf16Chunks_respectsMaxUnitsAndSurrogatePairs() {
+        XCTAssertTrue(EventTap.utf16Chunks(of: "").isEmpty)
+        let short = EventTap.utf16Chunks(of: "xin chào", maxUnits: 20)
+        XCTAssertEqual(short.count, 1)
+        XCTAssertEqual(String(utf16CodeUnits: short[0], count: short[0].count), "xin chào")
+
+        // 25 ASCII chars -> 2 chunks (20 + 5)
+        let longText = String(repeating: "a", count: 25)
+        let longChunks = EventTap.utf16Chunks(of: longText, maxUnits: 20)
+        XCTAssertEqual(longChunks.map(\.count), [20, 5])
+
+        // 19 ASCII chars + 1 emoji (2 UTF-16 units) -> must not split surrogate pair
+        let emojiText = String(repeating: "a", count: 19) + "😀" + "b"
+        let emojiChunks = EventTap.utf16Chunks(of: emojiText, maxUnits: 20)
+        XCTAssertEqual(emojiChunks.map(\.count), [19, 3])
+        let reconstructed = emojiChunks.map { String(utf16CodeUnits: $0, count: $0.count) }.joined()
+        XCTAssertEqual(reconstructed, emojiText)
+    }
 }

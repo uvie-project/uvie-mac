@@ -118,6 +118,7 @@ extension EventTap {
         noteSyntheticPosts(count)
         for _ in 0..<count {
             let down = CGEvent(keyboardEventSource: eventSource, virtualKey: 117, keyDown: true)
+            down?.flags = []
             down?.setIntegerValueField(.eventSourceStateID, value: syntheticTag)
             down?.post(tap: .cgSessionEventTap)
         }
@@ -199,6 +200,7 @@ extension EventTap {
         noteSyntheticPosts(count)
         for _ in 0..<count {
             let down = CGEvent(keyboardEventSource: eventSource, virtualKey: 51, keyDown: true)
+            down?.flags = []
             down?.setIntegerValueField(.eventSourceStateID, value: syntheticTag)
             down?.post(tap: .cgSessionEventTap)
         }
@@ -244,24 +246,50 @@ extension EventTap {
         noteSyntheticPosts(1)
         let emptyChar: UniChar = 0x202F
         let down = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: true)
+        down?.flags = []
         down?.setIntegerValueField(.eventSourceStateID, value: syntheticTag)
         down?.keyboardSetUnicodeString(stringLength: 1, unicodeString: [emptyChar])
         down?.post(tap: .cgSessionEventTap)
     }
 
+    /// Split `string` into UTF-16 chunks of at most `maxUnits` code units
+    /// without splitting a UTF-16 surrogate pair across chunk boundaries.
+    /// `CGEvent.keyboardSetUnicodeString` silently truncates payloads longer
+    /// than 20 UTF-16 units.
+    static func utf16Chunks(of string: String, maxUnits: Int = 20) -> [[UniChar]] {
+        let utf16 = Array(string.utf16)
+        guard !utf16.isEmpty else { return [] }
+        let limit = max(2, maxUnits)
+        var chunks: [[UniChar]] = []
+        var start = 0
+        while start < utf16.count {
+            var end = min(start + limit, utf16.count)
+            // Never end a chunk on a high surrogate (0xD800...0xDBFF).
+            if end < utf16.count && (0xD800...0xDBFF).contains(utf16[end - 1]) {
+                end -= 1
+            }
+            chunks.append(Array(utf16[start..<end]))
+            start = end
+        }
+        return chunks
+    }
+
     func postText(_ string: String) {
         guard let eventSource, !string.isEmpty else { return }
-        perfNoteEvent(1)
-        let utf16 = Array(string.utf16)
-        guard !utf16.isEmpty else { return }
-        noteSyntheticPosts(1)
-        // Only post keyDown — apps render text on keyDown; the synthetic keyUp
+        let chunks = Self.utf16Chunks(of: string)
+        guard !chunks.isEmpty else { return }
+        perfNoteEvent(chunks.count)
+        noteSyntheticPosts(chunks.count)
+        // Only post keyDown - apps render text on keyDown; the synthetic keyUp
         // is unnecessary for text input and doubles the event count, amplifying
         // the backspace-then-insert flicker on every diff replace.
-        let down = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: true)
-        down?.setIntegerValueField(.eventSourceStateID, value: syntheticTag)
-        down?.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
-        down?.post(tap: .cgSessionEventTap)
+        for chunk in chunks {
+            let down = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: true)
+            down?.flags = []
+            down?.setIntegerValueField(.eventSourceStateID, value: syntheticTag)
+            down?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+            down?.post(tap: .cgSessionEventTap)
+        }
     }
 
     /// Re-post a key the tap consumed, keeping its keycode and modifier flags

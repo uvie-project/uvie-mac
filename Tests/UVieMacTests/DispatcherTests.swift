@@ -2424,4 +2424,51 @@ final class DispatcherTests: XCTestCase {
         pinEngineOptions()
         XCTAssertEqual(simulate("chaof.{}<, dduwowcj "), "chào, được |")
     }
+
+    // MARK: - Fresh-field backspace-then-tone & RustDesk bypass
+
+    func test_freshField_backspaceThenTone_keepsCaretBackZeroAndAppliesTone() {
+        pinEngineOptions()
+        XCTAssertEqual(tap.editCaretBack, 0)
+        // Type "tieng", backspace 'g' -> "tien", type 's' -> "tiến"
+        XCTAssertEqual(simulate("tieng<s "), "tiến |")
+        XCTAssertEqual(tap.editCaretBack, -1)
+    }
+
+    func test_freshField_tonedWordBackspaceThenRetone_producesCorrectTone() {
+        pinEngineOptions()
+        XCTAssertEqual(tap.editCaretBack, 0)
+        // Type "viets" -> "viét", backspace pops tone 's' -> "viet", type 'j' -> "việt"
+        XCTAssertEqual(simulate("viets<j "), "việt |")
+        // Type "vieetj" -> "việt", backspace pops tone 'j' -> "viêt", type 's' -> "viết"
+        XCTAssertEqual(simulate("vieetj<s "), "viết |")
+    }
+
+    func test_rustDesk_bypassesIME_inVietnameseAndEnglishModes() {
+        tap.cachedBypassApps = defaultBypassApps
+        detector.bundleID = "com.carriez.RustDesk"
+
+        // Vietnamese mode: keys pass through untouched, no synthetic output
+        for ch in "vieetj" {
+            assertPassed(send(tap, .keyDown, keyDownEvent(keyCode(for: ch), unicode: String(ch))))
+        }
+        XCTAssertTrue(sink.calls.isEmpty, "RustDesk must bypass IME in Vietnamese mode")
+        XCTAssertFalse(tap._engine.isComposing)
+
+        // English mode: keys also pass through untouched
+        tap.inputMethodManager.isVietnamese = false
+        assertPassed(send(tap, .keyDown, keyDownEvent(9, unicode: "v")))
+        assertPassed(send(tap, .keyUp, keyUpEvent(9, unicode: "v")))
+        XCTAssertTrue(sink.calls.isEmpty, "RustDesk must bypass IME in English mode")
+    }
+
+    func test_charPunctRepost_balancesKeyUpViaPassedThroughKeys() {
+        pinEngineOptions()
+        // Arm in-flight synthetic posts so punctuation takes the repost path
+        tap.noteSyntheticPosts(1)
+        assertConsumed(send(tap, .keyDown, keyDownEvent(47, unicode: ".")))
+        XCTAssertTrue(tap.passedThroughKeys.contains(47))
+        assertPassed(send(tap, .keyUp, keyUpEvent(47, unicode: ".")))
+        XCTAssertFalse(tap.passedThroughKeys.contains(47))
+    }
 }

@@ -122,14 +122,17 @@ final class AXTextInjector {
         selectionCoversField: Bool = false
     ) -> InjectionBase {
         if previous.isEmpty {
-            // Starting a word. The field is ours only while it still starts
-            // with the value we wrote; anything else is the app's text
-            // (Spotlight reopens with the previous query, not always
-            // selected), and typing over a fully selected field replaces it
-            // natively. Both mean the new word starts from an empty base -
-            // appending kept the stale query in front of it ("o" left over
-            // plus "ows" rendered "oớ").
-            let ours = lastWritten.map { current.hasPrefix($0) } ?? false
+            // Starting a word. The field is ours while it still starts with
+            // the value we wrote, or (in the same element) while what we wrote
+            // starts with it (e.g. after an idle Backspace deleted trailing
+            // characters). Anything else is the app's text (Spotlight reopens
+            // with the previous query, not always selected), and typing over a
+            // fully selected field replaces it natively. Both mean the new
+            // word starts from an empty base - appending kept the stale query
+            // in front of it ("o" left over plus "ows" rendered "oớ").
+            let ours = lastWritten.map {
+                current.hasPrefix($0) || (sameElement && $0.hasPrefix(current))
+            } ?? false
             if !current.isEmpty && (!ours || selectionCoversField) {
                 return .field("")
             }

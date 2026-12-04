@@ -48,12 +48,16 @@ enum AppDefaults {
     /// intercepts keystrokes, consumes the original keyDown, and posts a
     /// synthetic replacement that the Simulator host receives but never
     /// delivers to the simulated device, making typing impossible.
+    /// RustDesk (`com.carriez.RustDesk`) forwards physical hardware keyCodes
+    /// and keyUp events to remote sessions and drops or mangles `virtualKey: 0`
+    /// synthetic Unicode events, causing swallowed characters.
     static let bypassApps: Set<String> = [
         "com.apple.loginwindow",
         "com.apple.securityagent",
         "com.apple.ScreenSaver.Engine",
         "com.apple.systemuiserver",
         "com.apple.iphonesimulator",
+        "com.carriez.RustDesk",
     ]
 
     /// Apps that need Accessibility text injection instead of CGEventTap.

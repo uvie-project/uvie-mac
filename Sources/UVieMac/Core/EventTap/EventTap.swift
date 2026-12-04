@@ -766,11 +766,16 @@ final class EventTap: ObservableObject {
         var element = focused as! AXUIElement
         AXUIElementSetMessagingTimeout(element, EventTap.axMessagingTimeout)
 
-        for _ in 0..<8 {
+        for _ in 0..<64 {
             var role: CFTypeRef?
             AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
-            if let roleStr = role as? String, roleStr == "AXWebArea" {
-                return true
+            if let roleStr = role as? String {
+                if roleStr == "AXWebArea" {
+                    return true
+                }
+                if roleStr == "AXWindow" || roleStr == "AXApplication" {
+                    return false
+                }
             }
             // Walk up to parent.
             var parent: CFTypeRef?

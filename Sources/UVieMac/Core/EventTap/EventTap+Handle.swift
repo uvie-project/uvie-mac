@@ -68,8 +68,12 @@ extension EventTap {
             return Unmanaged.passRetained(event)
         }
 
-        // Bypass system UI apps
+        // Bypass system UI apps and raw-input / remote-desktop clients
         if shouldBypass {
+            if _engine.isComposing {
+                _engine.reset()
+                editCaretBack = 0
+            }
             return Unmanaged.passRetained(event)
         }
 
@@ -644,9 +648,13 @@ extension EventTap {
 
         // The engine consumed the backspace while composing: the caret moved
         // by the rendered delta (inserted suffix chars minus erased chars).
-        // Track it the same way as the feed path so the anchor offset stays
-        // accurate for post-commit editing.
-        editCaretBack -= out.utf16.count - bs
+        // Only update when tracking right of the anchor (editCaretBack < 0);
+        // at editCaretBack == 0 (fresh field or word-end), subtracting a
+        // negative delta would turn editCaretBack positive and make the next
+        // character reset the engine mid-word.
+        if editCaretBack < 0 {
+            editCaretBack -= out.unicodeScalars.count - bs
+        }
 
         // CGEvent path: selection-based for compound apps (no flicker),
         // plain backspace for regular apps.
@@ -1043,6 +1051,7 @@ extension EventTap {
             // Empty plan: the punctuation normally lands natively, but a
             // replace from the last letter may still be in flight.
             if repostWhileSyntheticPending(type: type, keyCode: keyCode, flags: event.flags, event: event) {
+                passedThroughKeys.insert(keyCode)
                 perfEnd("char-punct-repost", keyCode: keyCode, app: app)
                 return nil
             }
@@ -1097,7 +1106,7 @@ extension EventTap {
             perfEnd("char-edit", keyCode: keyCode, app: app)
             return nil
         }
-        if editCommittedEnabled, !isAXApp, editCaretBack > 0 {
+        if !_engine.isComposing, !isAXApp, editCaretBack > 0 {
             // Off-boundary typing inside earlier text invalidates the
             // committed-word history.
             _engine.reset()
@@ -1117,7 +1126,7 @@ extension EventTap {
         // output, so `-= 1` per key drifted the offset by the transform count
         // and broke boundary matching for post-commit editing.
         if editCaretBack < 0 {
-            editCaretBack -= out.utf16.count - bs
+            editCaretBack -= out.unicodeScalars.count - bs
         }
         // Gate the whole trace call — when trace is off (the common case) the
         // string interpolation and the isCompoundApp/isChromium Set lookups
@@ -1137,6 +1146,7 @@ extension EventTap {
             // The app types the char itself - queue it behind any in-flight
             // replace instead of letting it overtake one.
             if repostWhileSyntheticPending(type: type, keyCode: keyCode, flags: event.flags, event: event) {
+                passedThroughKeys.insert(keyCode)
                 perfEnd("char-unhandled-repost", keyCode: keyCode, app: app)
                 return nil
             }
