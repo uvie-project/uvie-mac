@@ -16,6 +16,8 @@ final class InputSourceComposerTests: XCTestCase {
         DefaultsKey.checkSpelling,
         DefaultsKey.macroEnabled,
         DefaultsKey.inputSourceStyle,
+        DefaultsKey.uppercaseFirstChar,
+        DefaultsKey.contextLanguageDetection,
         DefaultsKey.customExcludedApps,
         DefaultsKey.customBypassApps,
         DefaultsKey.removedBypassApps,
@@ -37,6 +39,8 @@ final class InputSourceComposerTests: XCTestCase {
         UserDefaults.standard.set(false, forKey: DefaultsKey.quickStart)
         UserDefaults.standard.set(true, forKey: DefaultsKey.checkSpelling)
         UserDefaults.standard.set("marked", forKey: DefaultsKey.inputSourceStyle)
+        UserDefaults.standard.set(false, forKey: DefaultsKey.uppercaseFirstChar)
+        UserDefaults.standard.set(true, forKey: DefaultsKey.contextLanguageDetection)
         UserDefaults.standard.set([], forKey: DefaultsKey.customExcludedApps)
         UserDefaults.standard.set([], forKey: DefaultsKey.customBypassApps)
         UserDefaults.standard.set([], forKey: DefaultsKey.removedBypassApps)
@@ -112,6 +116,63 @@ final class InputSourceComposerTests: XCTestCase {
         let markedClient = FakeTextClient()
         type("vie", marked, markedClient)
         XCTAssertEqual(markedClient.underlinedFlags.last, true)
+    }
+
+    func test_defaultStyle_isPlainWithoutUnderline() {
+        UserDefaults.standard.removeObject(forKey: DefaultsKey.inputSourceStyle)
+        let composer = InputSourceComposer()
+        XCTAssertEqual(composer.style, .plain)
+        let client = FakeTextClient()
+        type("vie", composer, client)
+        XCTAssertEqual(client.underlinedFlags.last, false)
+    }
+
+    func test_reloadSettings_reloadsMacrosAndContextDetection() throws {
+        UserDefaults.standard.set(false, forKey: DefaultsKey.macroEnabled)
+        UserDefaults.standard.set(true, forKey: DefaultsKey.contextLanguageDetection)
+        let composer = makeComposer(style: "plain")
+        XCTAssertTrue(composer.engine.contextDetectionEnabled)
+
+        // Simulate cross-process UserDefaults writes from the main app.
+        let encoded = try JSONEncoder().encode([
+            MacroManager.Macro(abbreviation: "uvm", expansion: "UVieMac")
+        ])
+        UserDefaults.standard.set(encoded, forKey: "Macros")
+        UserDefaults.standard.set(true, forKey: DefaultsKey.macroEnabled)
+        UserDefaults.standard.set(false, forKey: DefaultsKey.contextLanguageDetection)
+
+        MacroManager.shared.reloadFromDefaults()
+        composer.reloadSettings()
+        XCTAssertFalse(composer.engine.contextDetectionEnabled)
+
+        let client = FakeTextClient()
+        type("uvm", composer, client)
+        _ = sendNative(charKey(" "), composer, client) { client.nativeInsert(" ") }
+        XCTAssertEqual(client.text, "UVieMac ")
+    }
+
+    func test_autoCapitalize_vietnameseAndEnglishModes() {
+        UserDefaults.standard.set(true, forKey: DefaultsKey.uppercaseFirstChar)
+        let composer = makeComposer(style: "plain")
+        let client = FakeTextClient()
+
+        // First char of sentence is capitalized; subsequent chars are lowercase.
+        type("vieetj", composer, client)
+        _ = sendNative(charKey(" "), composer, client) { client.nativeInsert(" ") }
+        type("nam", composer, client)
+        _ = sendNative(charKey("."), composer, client) { client.nativeInsert(".") }
+        _ = sendNative(charKey(" "), composer, client) { client.nativeInsert(" ") }
+        // After '.', next word is capitalized again.
+        type("xinchao", composer, client)
+        let enter = KeyInput(keyCode: 36, characters: "\r", command: false, control: false, option: false)
+        _ = sendNative(enter, composer, client) { client.nativeInsert("\n") }
+
+        // Switch to English mode after Enter: first letter still capitalizes.
+        UserDefaults.standard.set(false, forKey: DefaultsKey.engineEnabled)
+        composer.reloadSettings()
+        type("hello", composer, client)
+
+        XCTAssertEqual(client.text, "Việt nam. Xinchao\nHello")
     }
 
     /// Every render style covered by the same typing expectations.

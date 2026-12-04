@@ -85,11 +85,11 @@ struct AdvancedPane: View {
                 }
             }
 
-            PaneSection("Bộ gõ hệ thống (thử nghiệm)") {
+            PaneSection("Bộ gõ hệ thống") {
                 SettingsCard {
                     SToggleRow("keyboard.badge.ellipsis",
                                 "Gõ qua bộ gõ của macOS",
-                                "UVie hoạt động như một bộ gõ chính thức của macOS thay vì giả lập phím bấm. Tính năng đang thử nghiệm, có thể chưa ổn định.",
+                                "UVie hoạt động như một bộ gõ chính thức của macOS thay vì giả lập phím bấm.",
                                 inputSourceToggle)
                     SCardDivider()
                     HStack(spacing: 12) {

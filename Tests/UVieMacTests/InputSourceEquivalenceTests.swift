@@ -19,6 +19,8 @@ final class InputSourceEquivalenceTests: XCTestCase {
         DefaultsKey.checkSpelling,
         DefaultsKey.macroEnabled,
         DefaultsKey.inputSourceStyle,
+        DefaultsKey.uppercaseFirstChar,
+        DefaultsKey.contextLanguageDetection,
         DefaultsKey.customExcludedApps,
         DefaultsKey.customBypassApps,
         DefaultsKey.removedBypassApps,
@@ -38,6 +40,8 @@ final class InputSourceEquivalenceTests: XCTestCase {
         UserDefaults.standard.set(false, forKey: DefaultsKey.quickStart)
         UserDefaults.standard.set(true, forKey: DefaultsKey.checkSpelling)
         UserDefaults.standard.set("marked", forKey: DefaultsKey.inputSourceStyle)
+        UserDefaults.standard.set(false, forKey: DefaultsKey.uppercaseFirstChar)
+        UserDefaults.standard.set(true, forKey: DefaultsKey.contextLanguageDetection)
         UserDefaults.standard.set([], forKey: DefaultsKey.customExcludedApps)
         UserDefaults.standard.set([], forKey: DefaultsKey.customBypassApps)
         UserDefaults.standard.set([], forKey: DefaultsKey.removedBypassApps)

@@ -37,8 +37,9 @@ enum DefaultsKey {
     /// Feature flag for the optional UVieIM input-source mode (off by
     /// default - when off, every code path behaves exactly as before).
     static let inputSourceModeEnabled = "InputSourceModeEnabled"
-    /// "marked" (default) renders the composing word as marked text; "direct"
-    /// replaces the word's UTF-16 range in place.
+    /// "plain" (default) renders marked text without an underline;
+    /// "marked" renders underlined marked text; "direct" (legacy) replaced
+    /// the word's UTF-16 range in place.
     static let inputSourceStyle = "InputSourceStyle"
     /// The keyboard layout ID to return to when the UVie input method is
     /// deselected.
@@ -64,5 +65,6 @@ func registerFactoryDefaults() {
         DefaultsKey.quickStart:         false,
         DefaultsKey.contextLanguageDetection: true,
         DefaultsKey.autoInstallUpdates: true,
+        DefaultsKey.inputSourceStyle:   "plain",
     ])
 }

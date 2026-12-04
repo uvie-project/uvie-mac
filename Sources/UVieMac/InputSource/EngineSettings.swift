@@ -19,5 +19,9 @@ enum EngineSettings {
             defaults.object(forKey: DefaultsKey.checkSpelling) == nil
                 || defaults.bool(forKey: DefaultsKey.checkSpelling)
         )
+        // Sentence-level NaturalLanguage hint. Also defaults to true when unset.
+        engine.contextDetectionEnabled =
+            defaults.object(forKey: DefaultsKey.contextLanguageDetection) == nil
+            || defaults.bool(forKey: DefaultsKey.contextLanguageDetection)
     }
 }

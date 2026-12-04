@@ -93,4 +93,12 @@ final class MacroManager: ObservableObject {
     func isEnabled() -> Bool {
         enabledCache
     }
+
+    /// Re-read macros and enabled flag from `UserDefaults.standard`.
+    /// Needed by the `UVieIM` input-method process, where in-process
+    /// `UserDefaults.didChangeNotification` never fires for app writes.
+    func reloadFromDefaults() {
+        loadMacros()
+        enabledCache = UserDefaults.standard.bool(forKey: DefaultsKey.macroEnabled)
+    }
 }

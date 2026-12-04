@@ -60,9 +60,13 @@ final class InputSourceComposer {
 
     let engine = EngineBridge()
 
-    private(set) var style: Style = .marked
+    private(set) var style: Style = .plain
     private(set) var vietnameseEnabled = true
+    private(set) var autoCapitalizeEnabled = false
     private(set) var excludedApps: Set<String> = []
+    private var isAtSentenceStart = true
+    private var sentenceStartMemory: [String: Bool] = [:]
+    private var sentenceStartMemoryApp = ""
     /// The text currently shown as marked text ("" when none).
     private(set) var markedText = ""
     /// The word currently on screen in `.direct` style and its UTF-16 length.
@@ -96,8 +100,8 @@ final class InputSourceComposer {
         let defaults = UserDefaults.standard
         let newMethod = defaults.string(forKey: DefaultsKey.inputMethod) ?? "telex"
         let newEnabled = defaults.bool(forKey: DefaultsKey.engineEnabled)
-        let newStyle = Style(rawValue: defaults.string(forKey: DefaultsKey.inputSourceStyle) ?? Style.marked.rawValue)
-            ?? .marked
+        let newStyle = Style(rawValue: defaults.string(forKey: DefaultsKey.inputSourceStyle) ?? Style.plain.rawValue)
+            ?? .plain
         let wordInProgress = engine.isComposing || !markedText.isEmpty || directWordLength > 0
         let changed = (loadedInputMethod != nil && loadedInputMethod != newMethod)
             || newEnabled != vietnameseEnabled
@@ -112,6 +116,10 @@ final class InputSourceComposer {
         }
         loadedInputMethod = newMethod
         EngineSettings.apply(to: engine, defaults: defaults)
+        if InputSourceRuntime.isInputMethodProcess {
+            macroManager.reloadFromDefaults()
+        }
+        autoCapitalizeEnabled = defaults.bool(forKey: DefaultsKey.uppercaseFirstChar)
         vietnameseEnabled = newEnabled
         style = newStyle
         excludedApps = getExcludedApps().union(getBypassApps())
@@ -136,10 +144,10 @@ final class InputSourceComposer {
     /// composer (the client must not process it further).
     func handle(key: KeyInput, client: TextInputClient) -> Bool {
         finalizePendingMarkedText(client)
+        syncSentenceApp(to: client.clientBundleID)
 
-        // Language off, or an app the user excluded: the word on screen is
-        // finalized and the key types natively.
-        guard vietnameseEnabled, !excludedApps.contains(client.clientBundleID) else {
+        // An app the user excluded: finalize and pass through natively.
+        guard !excludedApps.contains(client.clientBundleID) else {
             flush(client)
             return false
         }
@@ -149,6 +157,14 @@ final class InputSourceComposer {
         if key.command || key.control || key.option {
             flush(client)
             return false
+        }
+
+        // English mode: pass through natively, except auto-capitalizing the
+        // first letter of a sentence when enabled (and keeping sentence-start
+        // state in sync for when the user switches back to Vietnamese).
+        if !vietnameseEnabled {
+            flush(client)
+            return handleEnglishMode(key: key, client: client)
         }
 
         switch key.keyCode {
@@ -204,6 +220,7 @@ final class InputSourceComposer {
             // a fresh sentence (mirrors the tap's Enter handling).
             engine.reset()
             clearCompositionState()
+            isAtSentenceStart = true
             return false
 
         default:
@@ -226,6 +243,7 @@ final class InputSourceComposer {
 
         // The engine only understands ASCII: a non-ASCII key inserts natively.
         guard let ascii = ch.asciiValue, ascii >= 32 else {
+            updateSentenceStartState(after: ch)
             flush(client)
             return false
         }
@@ -246,6 +264,7 @@ final class InputSourceComposer {
             }
             let wasComposing = engine.isComposing
             commitWord(boundary: ch, client: client)
+            updateSentenceStartState(after: ch)
             // No caret tracking here, so the tap's idle-caret branches map to:
             // a separator right after the just-committed word (or inside its
             // tracked trailing gap) is noted; anything else is untracked.
@@ -257,8 +276,10 @@ final class InputSourceComposer {
             return false
         }
 
-        // ASCII letter or digit: feed it.
-        let (bs, out) = engine.feed(char: ch)
+        // ASCII letter or digit: apply auto-capitalize if at sentence start, then feed.
+        let transformed = applyAutoCapitalize(to: ch)
+        updateSentenceStartState(after: ch)
+        let (bs, out) = engine.feed(char: transformed)
         if bs == 0 && out.isEmpty && !engine.isComposing {
             // The engine declined the key - let the app handle it natively
             // (mirrors the tap's "engine didn't process it" guard).
@@ -479,5 +500,47 @@ final class InputSourceComposer {
     /// precondition nothing is replaced and the app is marked unsupported.
     private func replaceWord(with text: String, style: Style, client: TextInputClient) {
         _ = restoreWord(text, style: style, client: client)
+    }
+
+    // MARK: - Auto-capitalize & sentence tracking
+
+    private func syncSentenceApp(to bundleID: String) {
+        guard !bundleID.isEmpty, bundleID != sentenceStartMemoryApp else { return }
+        if !sentenceStartMemoryApp.isEmpty {
+            sentenceStartMemory[sentenceStartMemoryApp] = isAtSentenceStart
+        }
+        isAtSentenceStart = sentenceStartMemory[bundleID] ?? true
+        sentenceStartMemoryApp = bundleID
+    }
+
+    private func applyAutoCapitalize(to char: Character) -> Character {
+        guard autoCapitalizeEnabled && isAtSentenceStart, char.isLetter else { return char }
+        isAtSentenceStart = false
+        return char.uppercased().first ?? char
+    }
+
+    private func updateSentenceStartState(after char: Character) {
+        if char == "." || char == "!" || char == "?" {
+            isAtSentenceStart = true
+        } else if char.isLetter || char.isNumber {
+            isAtSentenceStart = false
+        }
+    }
+
+    private func handleEnglishMode(key: KeyInput, client: TextInputClient) -> Bool {
+        if key.keyCode == 36 || key.keyCode == 76 {
+            isAtSentenceStart = true
+            return false
+        }
+        guard let characters = key.characters, let ch = characters.first, characters.count == 1 else {
+            return false
+        }
+        let transformed = applyAutoCapitalize(to: ch)
+        updateSentenceStartState(after: ch)
+        if transformed != ch {
+            client.insertText(String(transformed), replacementRange: NSRange(location: NSNotFound, length: 0))
+            return true
+        }
+        return false
     }
 }
