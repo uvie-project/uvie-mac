@@ -75,4 +75,24 @@ enum AppDefaults {
         "com.apple.Spotlight",
         "com.apple.campo",
     ]
+
+    /// Terminal emulators. Keys there drive programs, not a text field:
+    /// Escape leaves vim's insert mode, so it must always reach the app (the
+    /// "Escape restores the raw keys" feature consumed it and vim stayed in
+    /// insert mode), and Shift+Left selection does not exist (they already
+    /// take plain backspaces since none is a compound app).
+    static let terminalApps: Set<String> = [
+        "com.apple.Terminal",
+        "com.googlecode.iterm2",
+        "com.mitchellh.ghostty",
+        "net.kovidgoyal.kitty",
+        "org.alacritty",
+        "io.alacritty",
+        "com.github.wez.wezterm",
+        "dev.warp.Warp-Stable",
+        "dev.warp.Warp",
+        "co.zeit.hyper",
+        "org.tabby",
+        "com.raphaelamorim.rio",
+    ]
 }

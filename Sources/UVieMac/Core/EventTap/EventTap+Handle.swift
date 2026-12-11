@@ -14,7 +14,12 @@ extension EventTap {
         // kCGEventTapDisabledByUserInput = 0xFFFFFFFF
         let rawType = type.rawValue
         if rawType == 0xFFFFFFFE || rawType == 0xFFFFFFFF {
-            if let tap, !lastExcludedState {
+            // Judge by the current app, not `lastExcludedState`: a keyDown's
+            // AX refresh can set that flag without disabling the tap, and a
+            // timeout while it was stale left the tap dead (typing stopped
+            // until the app was restarted).
+            if let tap, !cachedExcludedApps.contains(appDetector.bundleID) {
+                lastExcludedState = false
                 CGEvent.tapEnable(tap: tap, enable: true)
                 // Reset Fn tracking state — the tap was disabled (timeout or
                 // user input), so any Fn release events were missed. Stale
@@ -140,7 +145,7 @@ extension EventTap {
         // not a cursor reposition) and files it under the leaving app in the
         // per-app memory. Without this, clicking to switch back to an app
         // mid-sentence causes the next letter to be incorrectly capitalized.
-        if type == .leftMouseDown || type == .rightMouseDown ||
+        if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown ||
            type == .leftMouseDragged || type == .rightMouseDragged {
             _engine.reset()
             editCaretBack = 0
@@ -787,7 +792,10 @@ extension EventTap {
             // (its prefix was committed mid-word) — restoring would delete
             // text the raw no longer covers, so cancel instead.
             if keyCode == 53 {
-                if _engine.isComposing {
+                // Terminals: Escape is a command (vim leaves insert mode),
+                // never a "restore raw keys" request — consuming it kept vim
+                // in insert mode. The word stays as shown.
+                if _engine.isComposing, !isTerminalApp {
                     let out = _engine.currentOutput()
                     let raw = _engine.rawChars()
                     if !raw.isEmpty, raw != out {

@@ -310,5 +310,15 @@ extension EventTap {
         down?.flags = flags
         down?.setIntegerValueField(.eventSourceStateID, value: syntheticTag)
         down?.post(tap: .cgSessionEventTap)
+        // A re-posted Shift+letter, Shift+punctuation ("?", ":"), Shift+Enter
+        // or Cmd+arrow left that modifier LATCHED in the session's combined
+        // state (it follows the last posted event, see
+        // `releaseSyntheticModifiers`). The next mouse click then became a
+        // Shift-click that selected everything between the caret and the
+        // click, and the next keystroke replaced the selection: typing after
+        // a click "lost all the text". Clear it like the selection helpers do.
+        if !flags.intersection(Self.chordModifierMask).isEmpty {
+            releaseSyntheticModifiers()
+        }
     }
 }
