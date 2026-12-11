@@ -764,6 +764,29 @@ final class DispatcherTests: XCTestCase {
         XCTAssertTrue(sink.calls.isEmpty)
     }
 
+    func test_escapeInTerminalPassesThroughWhileComposing() {
+        // vim: Escape must leave insert mode, so a terminal never trades it
+        // for the "restore raw keys" rewrite. The rendered word stays.
+        tap.appDetector = StubAppDetector(bundleID: "com.apple.Terminal")
+        for ch in "vieet" {
+            assertConsumed(send(tap, .keyDown, keyDownEvent(keyCode(for: ch), unicode: String(ch))), "char \(ch)")
+        }
+        sink.reset()
+        assertPassed(send(tap, .keyDown, keyDownEvent(53)))
+        XCTAssertTrue(sink.calls.isEmpty)
+        XCTAssertFalse(tap._engine.isComposing)
+    }
+
+    func test_otherMouseDownDropsTheComposition() {
+        // A middle click moves the caret (or pastes) like any click.
+        for ch in "vie" {
+            assertConsumed(send(tap, .keyDown, keyDownEvent(keyCode(for: ch), unicode: String(ch))))
+        }
+        XCTAssertTrue(tap._engine.isComposing)
+        assertPassed(send(tap, .otherMouseDown, keyDownEvent(0)))
+        XCTAssertFalse(tap._engine.isComposing)
+    }
+
     func test_escapePassesThroughWhenIdle() {
         // Not composing at all — Escape passes through untouched.
         assertPassed(send(tap, .keyDown, keyDownEvent(53)))

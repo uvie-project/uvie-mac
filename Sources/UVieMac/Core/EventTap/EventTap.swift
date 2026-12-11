@@ -199,6 +199,21 @@ final class EventTap: ObservableObject {
     /// exponential backoff for up to 60s, re-checking trust each attempt,
     /// and stop retrying once the tap is created or the engine is stopped.
     var startRetryWorkItem: DispatchWorkItem?
+
+    /// Periodic tap health check (`checkTapHealth`). The system can disable
+    /// the tap without ever delivering the "disabled" event to the callback
+    /// (it only arrives with the NEXT event, and never when the mach port
+    /// itself died: sleep/wake, an Accessibility re-grant after an update,
+    /// a WindowServer hiccup). Typing then silently stopped working until
+    /// the app was restarted. The watchdog re-enables or rebuilds the tap.
+    var healthTimer: Timer?
+    var wakeObserver: NSObjectProtocol?
+    static let healthCheckInterval: TimeInterval = 2.0
+
+    /// The input method last pushed to the engine, so a change resets the
+    /// composing word (comparing against `InputMethodManager.inputMethod`
+    /// never fired: it reads the same UserDefaults key that just changed).
+    var lastAppliedInputMethod: InputMethod?
     static let startRetryMaxAttempts = 8
     static let startRetryDelays: [TimeInterval] = [0.5, 1, 1.5, 2, 3, 5, 8, 10]
 
@@ -345,7 +360,8 @@ final class EventTap: ObservableObject {
             (1 << CGEventType.leftMouseDown.rawValue) |
             (1 << CGEventType.rightMouseDown.rawValue) |
             (1 << CGEventType.leftMouseDragged.rawValue) |
-            (1 << CGEventType.rightMouseDragged.rawValue)
+            (1 << CGEventType.rightMouseDragged.rawValue) |
+            (1 << CGEventType.otherMouseDown.rawValue)
 
         guard let newTap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -386,6 +402,7 @@ final class EventTap: ObservableObject {
         // Success — clear any pending retry and notify the host.
         startRetryWorkItem?.cancel()
         startRetryWorkItem = nil
+        startHealthCheck()
         Logger.shared.info("EventTap: tap created successfully")
         NotificationCenter.default.post(name: .eventTapDidStart, object: nil)
     }
@@ -420,6 +437,7 @@ final class EventTap: ObservableObject {
     func stop() {
         startRetryWorkItem?.cancel()
         startRetryWorkItem = nil
+        stopHealthCheck()
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
         }
@@ -435,6 +453,66 @@ final class EventTap: ObservableObject {
         pendingSynthetic = 0
         appDetector.stop()
         Logger.shared.info("EventTap.stop: tap released")
+    }
+
+    // MARK: - Tap health
+
+    private func startHealthCheck() {
+        stopHealthCheck()
+        let timer = Timer(timeInterval: Self.healthCheckInterval, repeats: true) { [weak self] _ in
+            self?.checkTapHealth()
+        }
+        timer.tolerance = 0.5
+        RunLoop.main.add(timer, forMode: .common)
+        healthTimer = timer
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.checkTapHealth()
+        }
+    }
+
+    private func stopHealthCheck() {
+        healthTimer?.invalidate()
+        healthTimer = nil
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+        wakeObserver = nil
+    }
+
+    /// Re-enable a tap the system disabled behind our back, or rebuild one
+    /// whose mach port died. Cheap (two flag reads) — runs every 2 s.
+    /// Internal so tests could drive it; a no-op without a real tap.
+    func checkTapHealth() {
+        guard let tap else { return }
+        if !CFMachPortIsValid(tap) {
+            Logger.shared.warn("EventTap: mach port invalid, rebuilding the tap")
+            stop()
+            _engine.reset()
+            editCaretBack = 0
+            start()
+            return
+        }
+        // The excluded-app flag can be stale (set by a keyDown's AX refresh,
+        // never cleared because no activation followed): trust the current
+        // app, not the flag.
+        let excluded = cachedExcludedApps.contains(appDetector.bundleID)
+        if !excluded, !CGEvent.tapIsEnabled(tap: tap) {
+            Logger.shared.warn("EventTap: tap found disabled by the watchdog, re-enabling")
+            lastExcludedState = false
+            CGEvent.tapEnable(tap: tap, enable: true)
+            _engine.reset()
+            editCaretBack = 0
+            invalidateWebContentCache()
+            passedThroughKeys.removeAll()
+            pendingSynthetic = 0
+            fnIsDown = false
+            fnWasTap = false
+            customChordTapArmed = false
+        }
     }
 
     // MARK: - Helpers
@@ -483,10 +561,11 @@ final class EventTap: ObservableObject {
         // state from the old method (e.g. Telex tone keys 's','f','r') would
         // be misinterpreted in the new method (VNI digits '1','2','3'),
         // producing ghost characters or wrong output.
-        if newMethod != inputMethodManager.inputMethod {
+        if let last = lastAppliedInputMethod, newMethod != last {
             _engine.reset()
             editCaretBack = 0
         }
+        lastAppliedInputMethod = newMethod
         EngineSettings.apply(to: _engine, defaults: defaults)
         // Cache the post-commit-editing flag too — read on the character-key
         // hot path from the event-tap callback.
@@ -808,6 +887,10 @@ final class EventTap: ObservableObject {
 
     var isAXApp: Bool {
         axApps.contains(appDetector.bundleID)
+    }
+
+    var isTerminalApp: Bool {
+        AppDefaults.terminalApps.contains(appDetector.bundleID)
     }
 
     var shouldBypass: Bool {
