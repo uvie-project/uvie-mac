@@ -13,16 +13,16 @@
             replaces UVieMac.app, and relaunches.
         -->
         <item>
-        <title>Version 3.1.5</title>
-        <sparkle:version>1797769428</sparkle:version>
-        <sparkle:shortVersionString>3.1.5</sparkle:shortVersionString>
-        <pubDate>Sun, 20 Dec 2026 12:25:20 +0000</pubDate>
+        <title>Version 3.1.6</title>
+        <sparkle:version>1797773903</sparkle:version>
+        <sparkle:shortVersionString>3.1.6</sparkle:shortVersionString>
+        <pubDate>Sun, 20 Dec 2026 13:40:11 +0000</pubDate>
         <description><![CDATA[
-            <h3>UVie for Mac 3.1.5</h3>
-            <ul><li>fix: isolate IMK sessions and recover input</li></ul>
-            <p><a href="https://github.com/uvie-project/uvie-mac/releases/tag/v3.1.5">Xem chi tiết trên GitHub</a></p>
+            <h3>UVie for Mac 3.1.6</h3>
+            <ul><li>ci: preserve Sparkle feed history</li><li>feat: clarify input source setup and status</li><li>fix: keep plain Chrome typing unmarked</li></ul>
+            <p><a href="https://github.com/uvie-project/uvie-mac/releases/tag/v3.1.6">Xem chi tiết trên GitHub</a></p>
         ]]></description>
-        <enclosure url="https://github.com/uvie-project/uvie-mac/releases/download/v3.1.5/UVieMac-3.1.5-universal.zip" length="6843805" type="application/octet-stream" sparkle:edSignature="jEiaArKaROWW4nYLAadOk8LVPEToEGKFnvtBIvadrvEBn2rcaPXng6Ev/ZX4NLaPXPQwfVHYLueA4O8HEcw0Aw==" />
+        <enclosure url="https://github.com/uvie-project/uvie-mac/releases/download/v3.1.6/UVieMac-3.1.6-universal.zip" length="6893750" type="application/octet-stream" sparkle:edSignature="ULMYt+t7zAzJ8mGXVZadI4UBkdkD548xbd4bzmJX3gJqqgA/J4a9tbFXK7CKLWuk47ouds5FSBxBeZZTw/rqDg==" />
         <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
     </item>
     </channel>
