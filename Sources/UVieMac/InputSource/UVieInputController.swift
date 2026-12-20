@@ -2,11 +2,18 @@ import Cocoa
 import InputMethodKit
 
 /// The IMK server-side controller for the UVie input method. All composing
-/// logic lives in the process-shared `InputSourceComposer`; this class only
+/// logic lives in the session's `InputSourceComposer`; this class only
 /// translates IMK callbacks into `KeyInput`/`TextInputClient` calls.
 /// No candidate window, no menu.
 @objc(UVieInputController)
 final class UVieInputController: IMKInputController {
+    private lazy var composer = InputSourceComposer()
+    private var settingsGeneration = InputSourceRuntime.settingsGeneration
+
+    private func refreshSettings() {
+        composer.reloadSettings()
+        settingsGeneration = InputSourceRuntime.settingsGeneration
+    }
 
     override func recognizedEvents(_ sender: Any!) -> Int {
         return Int(NSEvent.EventTypeMask.keyDown.rawValue)
@@ -16,7 +23,10 @@ final class UVieInputController: IMKInputController {
         guard event.type == .keyDown, let input = sender as? IMKTextInput else {
             return false
         }
-        return InputSourceRuntime.composer.handle(
+        if settingsGeneration != InputSourceRuntime.settingsGeneration {
+            refreshSettings()
+        }
+        return composer.handle(
             key: KeyInput(event: event),
             client: IMKClientAdapter(input)
         )
@@ -24,20 +34,20 @@ final class UVieInputController: IMKInputController {
 
     override func commitComposition(_ sender: Any!) {
         if let input = sender as? IMKTextInput {
-            InputSourceRuntime.composer.abandonWord(IMKClientAdapter(input))
+            composer.abandonWord(IMKClientAdapter(input))
         }
         super.commitComposition(sender)
     }
 
     override func deactivateServer(_ sender: Any!) {
         if let input = sender as? IMKTextInput {
-            InputSourceRuntime.composer.abandonWord(IMKClientAdapter(input))
+            composer.abandonWord(IMKClientAdapter(input))
         }
         super.deactivateServer(sender)
     }
 
     override func activateServer(_ sender: Any!) {
-        InputSourceRuntime.composer.reloadSettings()
+        refreshSettings()
         super.activateServer(sender)
     }
 }

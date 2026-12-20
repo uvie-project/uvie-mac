@@ -6,14 +6,11 @@ import Carbon
 extension EventTap {
     /// Main event-tap callback. Dispatches to specialized handlers based on
     /// event type and key code.
-    func handle(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    func handle(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> CGEvent? {
         // Re-enable the tap if the system disabled it (callback timeout,
         // system sleep). Don't re-enable if we intentionally disabled it
         // for an excluded app — that would defeat the purpose.
-        // kCGEventTapDisabledByTimeout = 0xFFFFFFFE,
-        // kCGEventTapDisabledByUserInput = 0xFFFFFFFF
-        let rawType = type.rawValue
-        if rawType == 0xFFFFFFFE || rawType == 0xFFFFFFFF {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             // Judge by the current app, not `lastExcludedState`: a keyDown's
             // AX refresh can set that flag without disabling the tap, and a
             // timeout while it was stale left the tap dead (typing stopped
@@ -21,33 +18,10 @@ extension EventTap {
             if let tap, !cachedExcludedApps.contains(appDetector.bundleID) {
                 lastExcludedState = false
                 CGEvent.tapEnable(tap: tap, enable: true)
-                // Reset Fn tracking state — the tap was disabled (timeout or
-                // user input), so any Fn release events were missed. Stale
-                // fnIsDown could cause the next non-Fn flagsChanged (Cmd,
-                // Shift, Option) to be misidentified as an Fn release.
-                fnIsDown = false
-                fnWasTap = false
-                // Same for the modifier-only chord tap — the release events
-                // were missed while the tap was down.
-                customChordTapArmed = false
-                Logger.shared.warn("EventTap: tap was disabled (rawType=\(rawType)), re-enabled, Fn state reset")
+                Logger.shared.warn("EventTap: tap was disabled (rawType=\(type.rawValue)), re-enabled")
             }
-            // Keystrokes reached the app raw while the tap was down — the
-            // composing state, committed-word history and caret tracking no
-            // longer match the screen. Drop them all (outside the `if let tap`
-            // guard so it still runs when the tap reference is gone).
-            _engine.reset()
-            editCaretBack = 0
-            invalidateWebContentCache()
-            // Key cycles in flight were interrupted by the disable — the
-            // matching keyUps may never arrive (or arrive for keys the app
-            // never saw). Forget them so a later keyDown starts clean.
-            passedThroughKeys.removeAll()
-            // Synthetic events posted before the disable may never be observed
-            // coming back either - drop the in-flight count so typing is not
-            // stuck on the re-post path waiting for them.
-            pendingSynthetic = 0
-            return Unmanaged.passRetained(event)
+            resetAfterTapInterruption()
+            return event
         }
 
         // Skip our own synthetic events. Each posted keyDown comes back
@@ -59,7 +33,7 @@ extension EventTap {
             if type == .keyDown, pendingSynthetic > 0 {
                 pendingSynthetic -= 1
             }
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Secure input (password fields, Terminal → Secure Keyboard Entry):
@@ -70,7 +44,7 @@ extension EventTap {
         if isSecureEventInputEnabled() {
             _engine.reset()
             editCaretBack = 0
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Bypass system UI apps and raw-input / remote-desktop clients
@@ -79,7 +53,7 @@ extension EventTap {
                 _engine.reset()
                 editCaretBack = 0
             }
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Safety net: the CGEventTap is disabled entirely when the user is
@@ -96,7 +70,7 @@ extension EventTap {
                 passedThroughKeys.removeAll()
                 lastExcludedState = true
             }
-            return Unmanaged.passRetained(event)
+            return event
         } else if lastExcludedState {
             lastExcludedState = false
         }
@@ -112,7 +86,7 @@ extension EventTap {
         // hotkey above (custom hotkey, Fn tap, modifier-only chord) stays
         // live so the user can still switch languages.
         if inputSourceActive {
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Pass through flags changes. A Cmd/Ctrl/Fn press is a potential
@@ -126,7 +100,7 @@ extension EventTap {
                 || flags.contains(.maskSecondaryFn) {
                 axRefreshAttempts = EventTap.axRefreshMaxAttempts
             }
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Mouse down/drag starts a new editing session (selection, click, etc.).
@@ -162,12 +136,12 @@ extension EventTap {
             }
             isAtSentenceStart = true
             axRefreshAttempts = EventTap.axRefreshMaxAttempts
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Only handle keyDown/keyUp
         guard type == .keyDown || type == .keyUp else {
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Discard any saved sentence-start state from a mouse-down. If an app
@@ -183,13 +157,25 @@ extension EventTap {
         // to avoid consuming keystrokes that can't be replaced — a lost
         // keystroke is worse than no Vietnamese processing.
         guard eventSource != nil else {
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
         let flags = event.flags
         var app = appDetector.bundleID
         perfBegin()
+
+        // A modifier press provisionally arms the refresh. Use physical keys
+        // since Ctrl chords can deliver control characters instead of letters.
+        if type == .keyDown, flags.contains(.maskCommand) || flags.contains(.maskControl) {
+            switch keyCode {
+            case 48, 49, 50: // Tab, Space, grave, even with the modifier held after Copy
+                axRefreshAttempts = Self.axRefreshMaxAttempts
+            case 0...9, 11...17, 31...35, 37, 38, 40, 45, 46, 51, 117: // ANSI letters and delete keys
+                axRefreshAttempts = 0
+            default: break
+            }
+        }
 
         // Spotlight and other system UI overlays don't trigger
         // didActivateApplicationNotification, so bundleID stays stale as
@@ -296,7 +282,7 @@ extension EventTap {
                 return nil
             }
             perfEnd("break-arrow", keyCode: keyCode, app: app)
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Pass through modifier combinations (except Option+Backspace which we handle specially)
@@ -390,12 +376,12 @@ extension EventTap {
                repostWhileSyntheticPending(type: type, keyCode: keyCode, flags: flags, event: event) {
                 return nil
             }
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Pass through Command keys themselves.
         if keyCode == 55 || keyCode == 54 {
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // The Globe/Fn key (keyCode 179) is not a text character. With the Fn
@@ -403,7 +389,7 @@ extension EventTap {
         // through so the system emoji picker / Globe actions keep working.
         // (With the toggle enabled, handleHotkey already consumed it.)
         if keyCode == 179 {
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // In English mode, re-post character keys as synthetic events to
@@ -429,7 +415,7 @@ extension EventTap {
             if repostWhileSyntheticPending(type: type, keyCode: keyCode, flags: flags, event: event) {
                 return nil
             }
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // --- AX mode (Spotlight, etc.) ---
@@ -444,7 +430,7 @@ extension EventTap {
                     axInjector.reset()
                     editCaretBack = 0
                 }
-                return Unmanaged.passRetained(event)
+                return event
             }
             // Kept at info level: the AX path is the fragile one (macOS moves
             // Spotlight's host process), and this is the line that shows which
@@ -522,11 +508,11 @@ extension EventTap {
 
     // MARK: - Backspace handler
 
-    private func handleBackspace(type: CGEventType, keyCode: Int64, isOptionBackspace: Bool, app: String, event: CGEvent) -> Unmanaged<CGEvent>? {
+    private func handleBackspace(type: CGEventType, keyCode: Int64, isOptionBackspace: Bool, app: String, event: CGEvent) -> CGEvent? {
         // Always pass keyUp through so the OS sees the full key cycle
         if type == .keyUp {
             perfEnd("backspace-keyup", keyCode: keyCode, app: app)
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Option+Backspace: let OS handle word deletion, just reset engine state
@@ -545,7 +531,7 @@ extension EventTap {
                 return nil
             }
             perfEnd("backspace-option", keyCode: keyCode, app: app)
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Idle: the caret is either on a committed word's end (the app deletes
@@ -569,7 +555,7 @@ extension EventTap {
                         return nil
                     }
                     perfEnd("backspace-at", keyCode: keyCode, app: app)
-                    return Unmanaged.passRetained(event)
+                    return event
                 }
                 _engine.reset()
                 editCaretBack = 0
@@ -600,7 +586,7 @@ extension EventTap {
                 return nil
             }
             perfEnd("backspace-os", keyCode: keyCode, app: app)
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         var (bs, out) = _engine.backspace()
@@ -648,7 +634,7 @@ extension EventTap {
                 return nil
             }
             perfEnd("backspace-os", keyCode: keyCode, app: app)
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // The engine consumed the backspace while composing: the caret moved
@@ -677,10 +663,10 @@ extension EventTap {
 
     // MARK: - Space handler
 
-    private func handleSpace(type: CGEventType, keyCode: Int64, app: String, event: CGEvent) -> Unmanaged<CGEvent>? {
+    private func handleSpace(type: CGEventType, keyCode: Int64, app: String, event: CGEvent) -> CGEvent? {
         if type == .keyUp {
             perfEnd("space-keyup", keyCode: keyCode, app: app)
-            return Unmanaged.passRetained(event)
+            return event
         }
         if type == .keyDown {
             // Check for macro expansion first
@@ -724,7 +710,7 @@ extension EventTap {
             }
         }
         perfEnd("space", keyCode: keyCode, app: app)
-        return Unmanaged.passRetained(event)
+        return event
     }
 
     /// Shared caret bookkeeping after a word-terminating key landed in the
@@ -756,10 +742,10 @@ extension EventTap {
 
     // MARK: - Break key handler
 
-    private func handleBreakKey(type: CGEventType, keyCode: Int64, app: String, event: CGEvent) -> Unmanaged<CGEvent>? {
+    private func handleBreakKey(type: CGEventType, keyCode: Int64, app: String, event: CGEvent) -> CGEvent? {
         if type == .keyUp {
             perfEnd("break-keyup", keyCode: keyCode, app: app)
-            return Unmanaged.passRetained(event)
+            return event
         }
         if type == .keyDown {
             // Remaining cursor-movement keys (Up/Down/Home/End/PageUp/
@@ -779,7 +765,7 @@ extension EventTap {
                     return nil
                 }
                 perfEnd("break-arrow", keyCode: keyCode, app: app)
-                return Unmanaged.passRetained(event)
+                return event
             }
 
             // Escape while composing restores the raw keystrokes of the
@@ -819,7 +805,7 @@ extension EventTap {
                 _engine.reset()
                 editCaretBack = 0
                 perfEnd("break-esc", keyCode: keyCode, app: app)
-                return Unmanaged.passRetained(event)
+                return event
             }
 
             // Check for macro expansion first
@@ -917,7 +903,7 @@ extension EventTap {
             }
         }
         perfEnd("break", keyCode: keyCode, app: app)
-        return Unmanaged.passRetained(event)
+        return event
     }
 
     /// Commit the composing word and inject the resulting diff (the same
@@ -965,7 +951,7 @@ extension EventTap {
         return !(0xF700...0xF8FF).contains(scalar.value)
     }
 
-    private func handleCharacterKey(type: CGEventType, keyCode: Int64, app: String, event: CGEvent) -> Unmanaged<CGEvent>? {
+    private func handleCharacterKey(type: CGEventType, keyCode: Int64, app: String, event: CGEvent) -> CGEvent? {
         // Single translation per event — the character decides every branch
         // below (function key / non-ASCII / text), so resolve it once.
         let glyph = characterFromCGEvent(event)
@@ -976,7 +962,7 @@ extension EventTap {
         // (F5 refresh, media keys) — pass them through untouched.
         if let glyph, !isTextGlyph(glyph) {
             perfEnd("char-fnkey", keyCode: keyCode, app: app)
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // The engine only understands ASCII keystrokes. A non-ASCII character
@@ -991,7 +977,7 @@ extension EventTap {
         if let glyph, glyph.asciiValue == nil {
             if type == .keyUp {
                 perfEnd("char-nonascii-keyup", keyCode: keyCode, app: app)
-                return Unmanaged.passRetained(event)
+                return event
             }
             // The composing word stays on screen; drop the engine state and
             // the committed-word history (the caret geometry changes once the
@@ -1010,7 +996,7 @@ extension EventTap {
                 return nil
             }
             perfEnd("char-nonascii", keyCode: keyCode, app: app)
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         if type == .keyUp {
@@ -1018,7 +1004,7 @@ extension EventTap {
                 // The keyDown went to the app untouched — its keyUp must
                 // follow or the app sees a key it never released.
                 perfEnd("char-keyup-pass", keyCode: keyCode, app: app)
-                return Unmanaged.passRetained(event)
+                return event
             }
             perfEnd("char-keyup", keyCode: keyCode, app: app)
             return nil  // Suppress original keyUp; we already sent synthetic
@@ -1027,7 +1013,7 @@ extension EventTap {
         guard let firstChar = glyph else {
             passedThroughKeys.insert(keyCode)
             perfEnd("char-pass", keyCode: keyCode, app: app)
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Punctuation and other non-alphanumeric ASCII keys terminate the
@@ -1065,7 +1051,7 @@ extension EventTap {
             }
             passedThroughKeys.insert(keyCode)
             perfEnd("char-punct", keyCode: keyCode, app: app)
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Apply auto-capitalize if at sentence start
@@ -1160,7 +1146,7 @@ extension EventTap {
             }
             passedThroughKeys.insert(keyCode)
             perfEnd("char-unhandled", keyCode: keyCode, app: app)
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // CGEvent path: selection-based for compound apps (no flicker),
@@ -1224,7 +1210,7 @@ extension EventTap {
     /// Non-character keys (backspace, space, arrows, function keys) pass
     /// through naturally — they don't trigger the autocomplete popup, and
     /// re-posting them could break special key handling.
-    private func handleEnglishMode(type: CGEventType, keyCode: Int64, event: CGEvent) -> Unmanaged<CGEvent>? {
+    private func handleEnglishMode(type: CGEventType, keyCode: Int64, event: CGEvent) -> CGEvent? {
         // Non-character keys pass through naturally. Break keys still feed the
         // sentence-start state machine (Enter starts a new sentence) so
         // auto-capitalize is correct when the user switches back to
@@ -1237,21 +1223,21 @@ extension EventTap {
             if repostWhileSyntheticPending(type: type, keyCode: keyCode, flags: event.flags, event: event) {
                 return nil
             }
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Function keys translate to private-use unicode (0xF700–0xF8FF) —
         // not text. Re-posting them as string events would strip the keycode
         // and break app shortcuts, so pass the full key cycle through.
         if let glyph = characterFromCGEvent(event), !isTextGlyph(glyph) {
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Character keys: consume the real event and re-post as synthetic.
         if type == .keyUp {
             if passedThroughKeys.remove(keyCode) != nil {
                 // Passed-through keyDown — let the keyUp follow.
-                return Unmanaged.passRetained(event)
+                return event
             }
             // Suppress the original keyUp — the synthetic keyDown already
             // produced the visible character.
@@ -1260,7 +1246,7 @@ extension EventTap {
 
         guard let firstChar = characterFromCGEvent(event) else {
             passedThroughKeys.insert(keyCode)
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Auto-capitalize applies in English mode too: the setting is about

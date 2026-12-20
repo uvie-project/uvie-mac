@@ -30,7 +30,7 @@ extension KeyInput {
 /// The composing-word owner for the input-method process. It renders the
 /// current word through the text-input protocol (`setMarkedText`, or direct
 /// UTF-16 range replacement) instead of the synthetic backspaces the event
-/// tap posts. One instance lives for the whole IM process.
+/// tap posts. Each IMK input session owns its own composition.
 final class InputSourceComposer {
     /// How the composing word is shown to the client.
     enum Style: String {

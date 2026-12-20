@@ -172,9 +172,10 @@ struct SToggleRow: View {
                 }
             }
             Spacer()
-            Toggle("", isOn: $isOn)
+            Toggle(title, isOn: $isOn)
                 .toggleStyle(.switch)
                 .labelsHidden()
+                .accessibilityHint(Text(description))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)

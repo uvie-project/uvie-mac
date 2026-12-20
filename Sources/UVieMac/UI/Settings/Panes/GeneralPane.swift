@@ -111,7 +111,7 @@ struct GeneralPane: View {
 
                     Spacer()
 
-                    Toggle("", isOn: isVietnameseMode)
+                    Toggle("Gõ tiếng Việt", isOn: isVietnameseMode)
                         .toggleStyle(.switch)
                         .labelsHidden()
                 }
@@ -178,7 +178,7 @@ struct GeneralPane: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer()
-                        Toggle("", isOn: $customToggleEnabled)
+                        Toggle("Phím tắt riêng", isOn: $customToggleEnabled)
                             .toggleStyle(.switch)
                             .labelsHidden()
                     }

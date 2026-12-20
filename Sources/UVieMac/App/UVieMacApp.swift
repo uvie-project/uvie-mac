@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import Sparkle
 
@@ -65,6 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private lazy var eventTap = EventTap(inputMethodManager: inputMethodManager)
     private lazy var settingsBroadcaster = SharedSettingsBroadcaster(inputMethodManager: inputMethodManager)
     private let inputSourceMode = InputSourceModeController.shared
+    private var sourceObservation: AnyCancellable?
+    private var languageObservation: AnyCancellable?
     private let updateChecker = UpdateChecker.shared
     private let hotkeyManager = GlobalHotkeyManager.shared
     private var updaterController: SPUStandardUpdaterController?
@@ -89,6 +92,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // bundle, and run the settings broadcaster only while the feature
         // flag is on (flag changes re-evaluate it below).
         inputSourceMode.refreshInstalledBundleIfNeeded()
+        sourceObservation = KeyboardLayoutMonitor.shared.$isUVieInputSourceActive
+            .sink { [weak self] selected in self?.inputSourceMode.selectionChanged(selected) }
+        languageObservation = NotificationCenter.default.publisher(for: .resetEngineForLanguageSwitch)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.inputMethodManager.isVietnamese else { return }
+                self.inputSourceMode.selectIfNeeded()
+            }
         settingsBroadcaster.setEnabled(
             UserDefaults.standard.bool(forKey: DefaultsKey.inputSourceModeEnabled)
         )

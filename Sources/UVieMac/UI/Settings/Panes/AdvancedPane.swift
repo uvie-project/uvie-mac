@@ -22,7 +22,8 @@ struct AdvancedPane: View {
         switch inputSourceMode.state {
         case .off: return "Đang tắt"
         case .installing: return "Đang cài đặt…"
-        case .active: return "Đang hoạt động"
+        case .active: return "macOS đang dùng UVie."
+        case .standby: return "macOS đang dùng nguồn nhập khác."
         case .failed(let message): return message
         case .unavailable: return "Không dùng được trong bản dev"
         }
@@ -49,7 +50,7 @@ struct AdvancedPane: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer()
-                        Toggle("", isOn: $launchAtLogin.isEnabled)
+                        Toggle("Mở UVie khi đăng nhập", isOn: $launchAtLogin.isEnabled)
                             .toggleStyle(.switch)
                             .labelsHidden()
                             .disabled(!launchAtLogin.isAvailable)
@@ -88,38 +89,35 @@ struct AdvancedPane: View {
             PaneSection("Bộ gõ hệ thống") {
                 SettingsCard {
                     SToggleRow("keyboard.badge.ellipsis",
-                                "Gõ qua bộ gõ của macOS",
-                                "UVie hoạt động như một bộ gõ chính thức của macOS thay vì giả lập phím bấm.",
+                                "Dùng UVie làm nguồn nhập",
+                                "UVie tự chọn nguồn nhập khi bật. Không cần bật thêm Telex của Apple.",
                                 inputSourceToggle)
-                    SCardDivider()
-                    HStack(spacing: 12) {
-                        Image(systemName: "textformat.alt")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24)
-                        VStack(alignment: .leading, spacing: 3) {
+                    if inputSourceModeFlag {
+                        SCardDivider()
+                        HStack(spacing: 12) {
+                            Image(systemName: "textformat.alt")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24)
                             Text("Kiểu hiển thị")
                                 .font(.system(size: 13, weight: .medium))
                                 .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Picker("Kiểu hiển thị", selection: $inputSourceStyle) {
+                                Text("Không gạch chân").tag("plain")
+                                Text("Có gạch chân").tag("marked")
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .frame(width: 170)
+                            .onAppear {
+                                // Migrate the retired direct style to plain marked text.
+                                if inputSourceStyle == "direct" { inputSourceStyle = "plain" }
+                            }
                         }
-                        Spacer()
-                        Picker("", selection: $inputSourceStyle) {
-                            Text("Không gạch chân").tag("plain")
-                            Text("Có gạch chân").tag("marked")
-                        }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                        .frame(width: 170)
-                        .onAppear {
-                            // The old "replace text directly" option was
-                            // unreliable; move its users to the plain style.
-                            if inputSourceStyle == "direct" { inputSourceStyle = "plain" }
-                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-                    .disabled(!inputSourceModeFlag)
-                    .opacity(inputSourceModeFlag ? 1 : 0.5)
                     SCardDivider()
                     HStack(spacing: 12) {
                         Image(systemName: "info.circle")
@@ -127,15 +125,23 @@ struct AdvancedPane: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 24)
                         Text(inputSourceStatusText)
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 8)
-                        Button("Gỡ bộ gõ") {
-                            inputSourceMode.uninstall()
+                        if inputSourceMode.canReselect {
+                            Button("Chọn UVie") { inputSourceMode.selectIfNeeded() }
+                                .fixedSize()
                         }
-                        .font(.system(size: 12))
-                        .fixedSize()
+                        if inputSourceMode.state == .installing {
+                            ProgressView().controlSize(.small)
+                        } else if inputSourceMode.hasInstalledBundle {
+                            Button("Gỡ bộ gõ") {
+                                inputSourceMode.uninstall()
+                            }
+                            .font(.system(size: 12))
+                            .fixedSize()
+                        }
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 11)

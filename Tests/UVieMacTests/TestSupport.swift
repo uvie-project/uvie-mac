@@ -75,7 +75,7 @@ final class RecordingSink: SyntheticOutputSink {
             for _ in 0..<entry.posts {
                 let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!
                 event.setIntegerValueField(.eventSourceStateID, value: tap.syntheticTag)
-                send(tap, .keyDown, event)?.release()
+                send(tap, .keyDown, event)
             }
         }
     }
@@ -470,20 +470,16 @@ func keyUpEvent(_ keyCode: Int64, flags: CGEventFlags = [], unicode: String? = n
 
 /// Drives `handle()` exactly like the CGEventTap callback would.
 @discardableResult
-func send(_ tap: EventTap, _ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
+func send(_ tap: EventTap, _ type: CGEventType, _ event: CGEvent) -> CGEvent? {
     tap.handle(proxy: CGEventTapProxy(bitPattern: 1)!, type: type, event: event)
 }
 
-/// Asserts the event was consumed (callback returned nil) and balances the
-/// `passRetained` retain when it was not.
-func assertConsumed(_ result: Unmanaged<CGEvent>?, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
+func assertConsumed(_ result: CGEvent?, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertNil(result, "expected event to be consumed \(message)", file: file, line: line)
-    result?.release()
 }
 
-func assertPassed(_ result: Unmanaged<CGEvent>?, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
+func assertPassed(_ result: CGEvent?, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertNotNil(result, "expected event to pass through \(message)", file: file, line: line)
-    result?.release()
 }
 
 // MARK: - Engine typing helper

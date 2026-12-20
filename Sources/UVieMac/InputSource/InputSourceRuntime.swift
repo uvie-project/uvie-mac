@@ -14,9 +14,13 @@ enum InputSourceRuntime {
         Bundle.main.bundleIdentifier == InputSourceIdentity.bundleID
     }
 
-    /// The shared composer - created once per IM process, settings loaded at
-    /// server start and reloaded on the app's settings-changed broadcast.
-    static let composer = InputSourceComposer()
+    // IMK creates a controller per input session. Invalidate settings without
+    // retaining idle clients or sharing their in-progress text.
+    private(set) static var settingsGeneration: UInt = 0
+
+    static func settingsDidChange() {
+        settingsGeneration &+= 1
+    }
 
     /// The IMK server instance. Kept in a static so it lives for the whole
     /// process lifetime.
@@ -30,7 +34,6 @@ enum InputSourceRuntime {
         UserDefaults.standard.addSuite(named: InputSourceIdentity.appDefaultsSuite)
         registerFactoryDefaults()
         Logger.shared.info("UVieIM: input method process starting")
-        composer.reloadSettings()
 
         // Settings push: the app posts this distributed notification when
         // defaults change. cfprefsd propagates to other processes
@@ -41,9 +44,9 @@ enum InputSourceRuntime {
             object: nil,
             queue: .main
         ) { _ in
-            InputSourceRuntime.composer.reloadSettings()
+            InputSourceRuntime.settingsDidChange()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                InputSourceRuntime.composer.reloadSettings()
+                InputSourceRuntime.settingsDidChange()
             }
         }
 

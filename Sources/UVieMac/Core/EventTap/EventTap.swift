@@ -79,6 +79,7 @@ final class EventTap: ObservableObject {
     var customHotkeyEnabled = false
     var customHotkeyKeyCode: Int64 = -1
     var customHotkeyFlags: CGEventFlags = []
+    var heldCustomHotkey: Int64?
 
     /// Modifier-only chord-tap tracking (see `handleCustomHotkey`): true
     /// while the recorded modifiers are held and no other key has been
@@ -132,7 +133,7 @@ final class EventTap: ObservableObject {
     var inputSourceActive = false {
         didSet {
             if oldValue != inputSourceActive {
-                inputSourceActiveDidChange()
+                resetInputSession()
             }
         }
     }
@@ -348,9 +349,12 @@ final class EventTap: ObservableObject {
         guard tap == nil else { return }
 
         let callback: CGEventTapCallBack = { proxy, type, event, refcon in
-            guard let refcon else { return Unmanaged.passRetained(event) }
+            guard let refcon else { return .passUnretained(event) }
             let myself = Unmanaged<EventTap>.fromOpaque(refcon).takeUnretainedValue()
-            return myself.handle(proxy: proxy, type: type, event: event)
+            guard let output = myself.handle(proxy: proxy, type: type, event: event) else { return nil }
+            // Quartz already owns the incoming event. Only a replacement
+            // transfers a new reference to the caller.
+            return output === event ? .passUnretained(event) : .passRetained(output)
         }
 
         let eventMask: CGEventMask =
@@ -491,8 +495,7 @@ final class EventTap: ObservableObject {
         if !CFMachPortIsValid(tap) {
             Logger.shared.warn("EventTap: mach port invalid, rebuilding the tap")
             stop()
-            _engine.reset()
-            editCaretBack = 0
+            resetAfterTapInterruption()
             start()
             return
         }
@@ -504,15 +507,19 @@ final class EventTap: ObservableObject {
             Logger.shared.warn("EventTap: tap found disabled by the watchdog, re-enabling")
             lastExcludedState = false
             CGEvent.tapEnable(tap: tap, enable: true)
-            _engine.reset()
-            editCaretBack = 0
-            invalidateWebContentCache()
-            passedThroughKeys.removeAll()
-            pendingSynthetic = 0
-            fnIsDown = false
-            fnWasTap = false
-            customChordTapArmed = false
+            resetAfterTapInterruption()
         }
+    }
+
+    /// A disabled tap can miss both modifier releases and synthetic echoes.
+    /// The callback and the watchdog must recover even if the port is gone.
+    func resetAfterTapInterruption() {
+        resetInputSession()
+        pendingSynthetic = 0
+        heldCustomHotkey = nil
+        fnIsDown = false
+        fnWasTap = false
+        customChordTapArmed = false
     }
 
     // MARK: - Helpers
@@ -596,11 +603,10 @@ final class EventTap: ObservableObject {
         reloadAppCaches()
     }
 
-    /// The UVie input source became active or inactive. Either way the
-    /// engine's model of the screen no longer matches what the IM process
-    /// typed (or what passed through natively), so drop all of it.
-    private func inputSourceActiveDidChange() {
+    /// IMK or native input may have changed the text while the tap was idle.
+    private func resetInputSession() {
         _engine.reset()
+        axInjector.reset()
         editCaretBack = 0
         invalidateWebContentCache()
         passedThroughKeys.removeAll()
@@ -650,6 +656,7 @@ final class EventTap: ObservableObject {
             self.fnWasTap = false
             // Same for the modifier-only chord tap.
             self.customChordTapArmed = false
+            self.heldCustomHotkey = nil
             // Key cycles tracked for the app we just left are over — their
             // keyUps belong to another window (or will never arrive).
             self.passedThroughKeys.removeAll()
@@ -712,6 +719,7 @@ final class EventTap: ObservableObject {
             self.fnWasTap = false
             // Same for the modifier-only chord tap.
             self.customChordTapArmed = false
+            self.heldCustomHotkey = nil
             // Do NOT reset isAtSentenceStart here — it should only be set
             // by sentence delimiters (. ! ?), Enter key, or app launch.
             // Resetting on every app switch causes wrong capitalization

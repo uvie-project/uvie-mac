@@ -85,6 +85,7 @@ final class InputSourceEquivalenceTests: XCTestCase {
     /// Vietnamese sentences (VNI keystrokes).
     static let corpusC = [
         "to6i d9ang ho5c tie61ng Vie65t",
+        "tieng16 Viet56 thuoc16 lech56 duoc957 nguoi27 tuong327 tuong671",
         "nguoi72 ta noi1 rang82 khong6 sao",
         "d9uong72 ve62 que6 xa lam81",
         "tieng61 Viet65 co1 dau61",
@@ -118,8 +119,7 @@ final class InputSourceEquivalenceTests: XCTestCase {
         let passed = send(tap, .keyDown, keyDownEvent(keyCode, flags: flags, unicode: unicode))
         for call in sink.calls { field.apply(call) }
         sink.reset()
-        guard let passed else { return }
-        passed.release()
+        guard passed != nil else { return }
         // The key reaches the app natively.
         switch keyCode {
         case 51: field.backspace(1)
@@ -210,8 +210,8 @@ final class InputSourceEquivalenceTests: XCTestCase {
         for keys in sentences {
             let typed = keys + " "
             let viaTap = typeThroughTap(typed, method: method)
-            for style in ["marked", "direct"] {
-                if style == "marked", Self.markedDivergent.contains(keys) { continue }
+            for style in ["plain", "marked", "direct"] {
+                if style != "direct", Self.markedDivergent.contains(keys) { continue }
                 let viaIM = typeThroughInputSource(typed, method: method, style: style)
                 XCTAssertEqual(viaIM, viaTap,
                                "style \(style) diverged on input: \(typed)",
@@ -238,8 +238,10 @@ final class InputSourceEquivalenceTests: XCTestCase {
         let keys = "this is the best password for my business "
         XCTAssertEqual(typeThroughTap(keys, method: .telex),
                        "this is the best password for my business ")
-        XCTAssertEqual(typeThroughInputSource(keys, method: .telex, style: "marked"),
-                       "thí í the bét password for my business ")
+        for style in ["plain", "marked"] {
+            XCTAssertEqual(typeThroughInputSource(keys, method: .telex, style: style),
+                           "thí í the bét password for my business ")
+        }
         XCTAssertEqual(typeThroughInputSource(keys, method: .telex, style: "direct"),
                        "this is the best password for my business ")
     }
@@ -250,7 +252,7 @@ final class InputSourceEquivalenceTests: XCTestCase {
 
     // MARK: - Literal anchors
 
-    func test_anchors_allThreePaths() {
+    func test_anchors_allInputPaths() {
         let anchorsTelex: [(String, String)] = [
             ("xin chaof cacs banj ", "xin chào các bạn "),
             ("tooi ddang hocj tieengs Vieetj ", "tôi đang học tiếng Việt "),
@@ -259,16 +261,22 @@ final class InputSourceEquivalenceTests: XCTestCase {
         ]
         for (keys, expected) in anchorsTelex {
             XCTAssertEqual(typeThroughTap(keys, method: .telex), expected, "tap: \(keys)")
-            for style in ["marked", "direct"] {
+            for style in ["plain", "marked", "direct"] {
                 XCTAssertEqual(typeThroughInputSource(keys, method: .telex, style: style),
                                expected, "style \(style): \(keys)")
             }
         }
-        let (keys, expected) = ("tieng61 Viet65 ", "tiếng Việt ")
-        XCTAssertEqual(typeThroughTap(keys, method: .vni), expected)
-        for style in ["marked", "direct"] {
-            XCTAssertEqual(typeThroughInputSource(keys, method: .vni, style: style), expected,
-                           "style \(style)")
+        let anchorsVni = [
+            ("tieng61 Viet65 ", "tiếng Việt "),
+            ("tieng16 Viet56 thuoc16 lech56 duoc957 nguoi27 tuong327 tuong671 ",
+             "tiếng Việt thuốc lệch được người tường tướng "),
+        ]
+        for (keys, expected) in anchorsVni {
+            XCTAssertEqual(typeThroughTap(keys, method: .vni), expected)
+            for style in ["plain", "marked", "direct"] {
+                XCTAssertEqual(typeThroughInputSource(keys, method: .vni, style: style), expected,
+                               "style \(style)")
+            }
         }
     }
 
@@ -277,14 +285,16 @@ final class InputSourceEquivalenceTests: XCTestCase {
     /// For each word of the first sentence of a corpus: type the word, then
     /// press Backspace k times for every k up to the word's length, checking
     /// that the tap screen and the input-source field agree after EVERY
-    /// single press, in both styles.
+    /// single press, in all styles.
     private func assertBackspaceEquivalence(sentence: String, method: InputMethod,
                                             file: StaticString = #filePath, line: UInt = #line) {
         for word in sentence.split(separator: " ").map(String.init) {
             for k in 1...word.count {
-                for style in ["marked", "direct"] {
-                    // Each side gets its own engine: the two paths must
-                    // replay the same keystrokes independently.
+                for style in ["plain", "marked", "direct"] {
+                    // Set both defaults before typing. Changing the method
+                    // mid-word notifies the live tap and resets its engine.
+                    UserDefaults.standard.set(method.rawValue, forKey: DefaultsKey.inputMethod)
+                    UserDefaults.standard.set(style, forKey: DefaultsKey.inputSourceStyle)
                     let tap = makeEventTap()
                     tap._engine.setInputMethod(method)
                     let sink = RecordingSink()
@@ -296,8 +306,6 @@ final class InputSourceEquivalenceTests: XCTestCase {
                         tapSend(tap, sink, &field, keyCode: code,
                                 flags: shifted ? [.maskShift] : [], unicode: String(ch))
                     }
-                    UserDefaults.standard.set(method.rawValue, forKey: DefaultsKey.inputMethod)
-                    UserDefaults.standard.set(style, forKey: DefaultsKey.inputSourceStyle)
                     let composer = InputSourceComposer()
                     let client = FakeTextClient()
                     for ch in word {
@@ -308,6 +316,8 @@ final class InputSourceEquivalenceTests: XCTestCase {
                             client.nativeInsert(String(ch))
                         }
                     }
+                    XCTAssertEqual(client.text, field.text, "Before deleting \(word) in \(style)",
+                                   file: file, line: line)
                     // Same word typed on both sides - press backspace k times.
                     var bsCount = 0
                     for _ in 0..<k {
@@ -329,5 +339,9 @@ final class InputSourceEquivalenceTests: XCTestCase {
 
     func test_backspaceEquivalence_corpusC1() {
         assertBackspaceEquivalence(sentence: Self.corpusC[0], method: .vni)
+    }
+
+    func test_backspaceEquivalence_vniToneBeforeModifier() {
+        assertBackspaceEquivalence(sentence: Self.corpusC[1], method: .vni)
     }
 }

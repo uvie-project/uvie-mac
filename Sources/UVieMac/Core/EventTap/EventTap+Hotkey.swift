@@ -115,6 +115,19 @@ extension EventTap {
     /// Returns `true` when the event belongs to a key-combo binding and was
     /// consumed; modifier-only tracking always returns `false`.
     private func handleCustomHotkey(type: CGEventType, keyCode: Int64, flags: CGEventFlags, event: CGEvent) -> Bool {
+        // A repeat belongs to the original press, even if the modifiers
+        // are already up. A fresh press recovers from a missed keyUp.
+        if heldCustomHotkey == keyCode {
+            if type == .keyUp {
+                heldCustomHotkey = nil
+                return true
+            }
+            if type == .keyDown {
+                if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return true }
+                heldCustomHotkey = nil
+            }
+        }
+
         // Require a real binding: an empty flag mask would otherwise match
         // EVERY unmodified press of the key. KeyCode 0 is valid (the A key) —
         // the non-empty flag mask is what distinguishes a real binding from
@@ -138,6 +151,7 @@ extension EventTap {
             // Swallow auto-repeat so holding the chord doesn't toggle the
             // language back and forth on every repeat.
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                heldCustomHotkey = keyCode
                 triggerToggle()
             }
             return true

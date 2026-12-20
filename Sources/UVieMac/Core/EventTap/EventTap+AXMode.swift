@@ -16,12 +16,12 @@ protocol AXTextInjecting: AnyObject {
 extension AXTextInjector: AXTextInjecting {}
 
 extension EventTap {
-    func handleAXEvent(type: CGEventType, keyCode: Int64, event: CGEvent) -> Unmanaged<CGEvent>? {
+    func handleAXEvent(type: CGEventType, keyCode: Int64, event: CGEvent) -> CGEvent? {
         // Auto-disable on non-Latin keyboard layout for AX mode (flag cached
         // in `applyEngineSettings` — no UserDefaults read on the hot path)
         if autoDisableOnNonLatinLayout,
            layoutMonitor.isNonLatinLayout {
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // The engine only understands ASCII keystrokes. A non-ASCII character
@@ -38,40 +38,40 @@ extension EventTap {
                 axInjector.reset()
                 editCaretBack = 0
             }
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Backspace
         if keyCode == 51 {
             if type == .keyUp {
-                return Unmanaged.passRetained(event)
+                return event
             }
             let success = axInjector.backspace()
-            return success ? nil : Unmanaged.passRetained(event)
+            return success ? nil : event
         }
 
         // Space - commit and pass through (unless macro expansion consumed it)
         if keyCode == 49 {
             if type == .keyUp {
-                return Unmanaged.passRetained(event)
+                return event
             }
             let expanded = axInjector.commit(boundary: " ")
             // If a macro was expanded, consume the space to avoid a trailing
             // space after the expanded text. Otherwise pass through so the
             // app inserts the space natively.
-            return expanded ? nil : Unmanaged.passRetained(event)
+            return expanded ? nil : event
         }
 
         // Break keys - commit and pass through (unless macro expansion consumed it)
         if isBreakKey(keyCode) {
             if type == .keyUp {
-                return Unmanaged.passRetained(event)
+                return event
             }
             // Enter (36, keypad 76) is a newline; other break keys have no
             // char — the engine records the boundary as `"\0"`.
             let boundary: Character = (keyCode == 36 || keyCode == 76) ? "\n" : "\0"
             let expanded = axInjector.commit(boundary: boundary)
-            return expanded ? nil : Unmanaged.passRetained(event)
+            return expanded ? nil : event
         }
 
         // Regular character keys
@@ -79,14 +79,14 @@ extension EventTap {
             if passedThroughKeys.remove(keyCode) != nil {
                 // The keyDown passed through untouched — its keyUp must
                 // follow (same invariant as the CGEvent char path).
-                return Unmanaged.passRetained(event)
+                return event
             }
             return nil  // Suppress original keyUp
         }
 
         guard let firstChar = characterFromCGEvent(event) else {
             passedThroughKeys.insert(keyCode)
-            return Unmanaged.passRetained(event)
+            return event
         }
 
         // Apply auto-capitalize if at sentence start (mirrors the CGEvent path)
@@ -101,7 +101,7 @@ extension EventTap {
         // Injection declined/failed — the keyDown goes to the app natively,
         // so mark it: its keyUp must pass through too.
         passedThroughKeys.insert(keyCode)
-        return Unmanaged.passRetained(event)
+        return event
     }
 
     func characterFromCGEvent(_ event: CGEvent) -> Character? {

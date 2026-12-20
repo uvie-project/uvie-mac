@@ -13,6 +13,7 @@ struct MenuBarPopoverView: View {
     @AppStorage(DefaultsKey.modernOrthography)  private var modernOrthography: Bool = false
     @AppStorage(DefaultsKey.autoDisableOnNonLatinLayout) private var autoDisableOnNonLatinLayout: Bool = true
     @StateObject private var layoutMonitor = KeyboardLayoutMonitor.shared
+    @ObservedObject private var sourceMode = InputSourceModeController.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,6 +24,16 @@ struct MenuBarPopoverView: View {
                 Divider().padding(.horizontal, 12)
             }
             languageToggle
+            if sourceMode.canReselect {
+                Button {
+                    if controller.isVietnamese { sourceMode.selectIfNeeded() }
+                    else { controller.toggle() }
+                } label: {
+                    Label("Chọn nguồn nhập UVie", systemImage: "keyboard")
+                }
+                .controlSize(.small)
+                .padding(.bottom, 10)
+            }
             Divider().padding(.horizontal, 12)
             inputMethodRow
             Divider().padding(.horizontal, 12)
@@ -41,12 +52,10 @@ struct MenuBarPopoverView: View {
             Text("UVie for Mac")
                 .font(.system(size: 13, weight: .semibold))
             Spacer()
-            Text(AppVersion.fullVersion)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.tertiary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(.primary.opacity(0.07), in: Capsule())
+            Text(layoutMonitor.isUVieInputSourceActive ? "UVie IMK" : "v\(AppVersion.version)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .help(AppVersion.fullVersion)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
@@ -88,6 +97,7 @@ struct MenuBarPopoverView: View {
         HStack(spacing: 8) {
             PopoverLangButton(label: "Tiếng Việt", flag: "VI", active: controller.isVietnamese) {
                 if !controller.isVietnamese { controller.toggle() }
+                else if sourceMode.canReselect { sourceMode.selectIfNeeded() }
             }
             PopoverLangButton(label: "English", flag: "EN", active: !controller.isVietnamese) {
                 if controller.isVietnamese { controller.toggle() }
@@ -128,6 +138,7 @@ struct MenuBarPopoverView: View {
                 .foregroundStyle(active ? .white : .primary)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
         .disabled(!controller.isVietnamese)
     }
 
@@ -183,7 +194,7 @@ struct MenuBarPopoverView: View {
             Text(label)
                 .font(.system(size: 12))
             Spacer()
-            Toggle("", isOn: binding)
+            Toggle(label, isOn: binding)
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .labelsHidden()

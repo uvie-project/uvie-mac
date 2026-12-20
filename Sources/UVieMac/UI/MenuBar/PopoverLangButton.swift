@@ -38,5 +38,7 @@ struct PopoverLangButton: View {
             .foregroundStyle(active ? .white : .primary)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(label))
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

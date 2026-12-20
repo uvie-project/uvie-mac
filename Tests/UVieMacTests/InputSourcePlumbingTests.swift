@@ -30,9 +30,6 @@ final class InputSourcePlumbingTests: XCTestCase {
             }
         }
         savedDefaults = [:]
-        // The shared composer keeps process state - reset it so one test's
-        // composition cannot leak into the next.
-        pinComposerDefaults()
         super.tearDown()
     }
 
@@ -157,8 +154,19 @@ final class InputSourcePlumbingTests: XCTestCase {
 
     // MARK: - UVieInputController callbacks
 
-    /// The IMK entry point: a real NSEvent is distilled and forwarded to
-    /// the shared composer, and the adapter writes back to the client.
+    func test_interleavedSessionsCannotEditEachOthersWords() {
+        pinComposerDefaults()
+        let first = UVieInputController()
+        let second = UVieInputController()
+        let left = FakeIMKClient()
+        let right = FakeIMKClient()
+        _ = first.handle(keyEvent(keyCode: 0, characters: "a"), client: left)
+        _ = second.handle(keyEvent(keyCode: 14, characters: "e"), client: right)
+        _ = first.handle(keyEvent(keyCode: 1, characters: "s"), client: left)
+        XCTAssertEqual(right.lastMarkedText, "e")
+        XCTAssertEqual(left.lastMarkedText, "á")
+    }
+
     func test_controller_handleTranslatesEventThroughComposer() {
         pinComposerDefaults()
         let controller = UVieInputController()
@@ -195,7 +203,7 @@ final class InputSourcePlumbingTests: XCTestCase {
         // Language off via a distributed-notification style reload: no
         // client is involved.
         UserDefaults.standard.set(false, forKey: DefaultsKey.engineEnabled)
-        InputSourceRuntime.composer.reloadSettings()
+        InputSourceRuntime.settingsDidChange()
 
         let consumed = controller.handle(
             keyEvent(keyCode: 17, characters: "t"), client: fake)
@@ -218,7 +226,7 @@ final class InputSourcePlumbingTests: XCTestCase {
         XCTAssertEqual(fake.lastMarkedText, "tiê")
 
         UserDefaults.standard.set("vni", forKey: DefaultsKey.inputMethod)
-        InputSourceRuntime.composer.reloadSettings()
+        InputSourceRuntime.settingsDidChange()
 
         _ = controller.handle(keyEvent(keyCode: 0, characters: "a"), client: fake)
         _ = controller.handle(keyEvent(keyCode: 18, characters: "1"), client: fake)
@@ -239,15 +247,11 @@ final class InputSourcePlumbingTests: XCTestCase {
         XCTAssertFalse(controller.handle(up, client: fake))
     }
 
-    /// Pin the settings the shared composer reads so this test does not
-    /// depend on the host's real defaults. Other tests restore their own
-    /// keys in tearDown; the shared composer is reset too.
+    /// Pin the session settings independent of the host's defaults.
     private func pinComposerDefaults() {
         UserDefaults.standard.set(true, forKey: DefaultsKey.engineEnabled)
         UserDefaults.standard.set("telex", forKey: DefaultsKey.inputMethod)
         UserDefaults.standard.set("marked", forKey: DefaultsKey.inputSourceStyle)
-        InputSourceRuntime.composer.reloadSettings()
-        InputSourceRuntime.composer.abandonWord(IMKClientAdapter(FakeIMKClient()))
     }
 
     // MARK: - Identity strings vs InputMethod/Info.plist

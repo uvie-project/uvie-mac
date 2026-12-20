@@ -68,7 +68,7 @@ enum InputSourceInstaller {
     static func enableAndSelect() -> Bool {
         guard let source = inputSource() else { return false }
         if !isSelected,
-           let current = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+           let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
            let id = sourceID(of: current) {
             UserDefaults.standard.set(id, forKey: DefaultsKey.inputSourcePreviousLayout)
         }
@@ -80,11 +80,14 @@ enum InputSourceInstaller {
     /// Select the stored previous layout (fallback ABC, then US) and disable
     /// our input source.
     static func deselectAndDisable() {
-        let stored = UserDefaults.standard.string(forKey: DefaultsKey.inputSourcePreviousLayout)
-        for id in [stored, "com.apple.keylayout.ABC", "com.apple.keylayout.US"].compactMap({ $0 }) {
-            if let source = findInputSource(id: id) {
-                TISSelectInputSource(source)
-                break
+        // Never override a different source the user already selected.
+        if isSelected {
+            let stored = UserDefaults.standard.string(forKey: DefaultsKey.inputSourcePreviousLayout)
+            for id in [stored, "com.apple.keylayout.ABC", "com.apple.keylayout.US"].compactMap({ $0 }) {
+                if id != InputSourceIdentity.bundleID, let source = findInputSource(id: id),
+                   TISSelectInputSource(source) == noErr {
+                    break
+                }
             }
         }
         if let source = inputSource() {

@@ -49,6 +49,21 @@ final class DispatcherTests: XCTestCase {
 
     // MARK: - Character keys
 
+    func test_passthroughDoesNotKeepQuartzEventsAlive() {
+        // Quartz owns the incoming event and releases it once, even if
+        // the callback returns the same event. Do not balance it in send().
+        tap.inputSourceActive = true
+        weak var lastEvent: CGEvent?
+        for _ in 0..<100 {
+            autoreleasepool {
+                let event = keyDownEvent(9, unicode: "v")
+                lastEvent = event
+                _ = send(tap, .keyDown, event)
+            }
+        }
+        XCTAssertNil(lastEvent)
+    }
+
     func test_characterKey_isConsumedAndPosted() {
         let result = send(tap, .keyDown, keyDownEvent(9, unicode: "v"))
         assertConsumed(result)
@@ -446,9 +461,8 @@ final class DispatcherTests: XCTestCase {
             sink.reset()
             if ch == " " {
                 let result = send(tap, .keyDown, keyDownEvent(49))
-                if let result {
+                if result != nil {
                     // Empty plan: the app inserts the space itself.
-                    result.release()
                     screen = applying(sink.calls, to: screen + " ")
                 } else {
                     // Rewrite plan: it ends with the re-posted separator.
@@ -1086,8 +1100,7 @@ final class DispatcherTests: XCTestCase {
             }
             sink.reset()
             let result = send(tap, .keyDown, keyDownEvent(code, unicode: unicode))
-            if let result {
-                result.release()
+            if result != nil {
                 applyNative(scriptChar)
             }
             applyPlan(sink.calls)
@@ -1310,6 +1323,22 @@ final class DispatcherTests: XCTestCase {
         // The key is consumed again, so its keyUp is suppressed.
         assertConsumed(send(tap, .keyDown, keyDownEvent(0, unicode: "a")))
         assertConsumed(send(tap, .keyUp, keyUpEvent(0, unicode: "a")))
+    }
+
+    func test_interruptedTapCannotCompleteAnOldHotkeyOrReuseAXText() {
+        for reason in [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput] {
+            let resets = axInjector.resetCount
+            tap.fnIsDown = true
+            tap.fnWasTap = true
+            tap.customChordTapArmed = true
+            tap.pendingSynthetic = 3
+            assertPassed(send(tap, reason, keyDownEvent(0)))
+            XCTAssertFalse(tap.fnIsDown)
+            XCTAssertFalse(tap.fnWasTap)
+            XCTAssertFalse(tap.customChordTapArmed)
+            XCTAssertEqual(tap.pendingSynthetic, 0)
+            XCTAssertGreaterThan(axInjector.resetCount, resets)
+        }
     }
 
     func test_excludedAppSwitch_clearsPassedThroughKeys() {
@@ -1620,6 +1649,37 @@ final class DispatcherTests: XCTestCase {
 
     // MARK: - AX refresh budget (Cmd+Space → Spotlight regression)
 
+    func test_editShortcutsDoNotTriggerAXLookups() {
+        let shortcuts: [(CGEventFlags, Int64, [Int64])] = [
+            (.maskCommand, 55, [8, 9, 7, 6, 0, 1, 3, 37, 51]), // Copy through address bar and delete
+            (.maskControl, 59, [13, 40, 32, 4]), // Readline: W, K, U, H
+        ]
+        for (flags, modifier, codes) in shortcuts {
+            for code in codes {
+                assertPassed(send(tap, .flagsChanged, keyDownEvent(modifier, flags: flags)))
+                assertPassed(send(tap, .keyDown, keyDownEvent(code, flags: flags)))
+                assertPassed(send(tap, .keyUp, keyUpEvent(code, flags: flags)))
+                assertPassed(send(tap, .flagsChanged, keyUpEvent(modifier)))
+                assertConsumed(send(tap, .keyDown, keyDownEvent(9, unicode: "v")))
+                assertConsumed(send(tap, .keyUp, keyUpEvent(9, unicode: "v")))
+                XCTAssertEqual(detector.refreshCallCount, 0, "Unexpected AX lookup for key \(code)")
+            }
+        }
+    }
+
+    func test_holdingCommandAfterCopyStillDetectsSwitches() {
+        assertPassed(send(tap, .flagsChanged, keyDownEvent(55, flags: .maskCommand)))
+        for code: Int64 in [48, 49, 50] { // Tab, Space, grave
+            let before = detector.refreshCallCount
+            assertPassed(send(tap, .keyDown, keyDownEvent(8, flags: .maskCommand)))
+            assertPassed(send(tap, .keyUp, keyUpEvent(8, flags: .maskCommand)))
+            XCTAssertEqual(detector.refreshCallCount, before)
+            assertPassed(send(tap, .keyDown, keyDownEvent(code, flags: .maskCommand)))
+            assertPassed(send(tap, .keyUp, keyUpEvent(code, flags: .maskCommand)))
+            XCTAssertEqual(detector.refreshCallCount, before + 1)
+        }
+    }
+
     func test_refreshBudget_retriesUntilFocusedAppChanges() {
         // Simulates Cmd+Space: the Space keyDown spends an attempt while
         // Spotlight is still opening (AX still reports the previous app);
@@ -1779,6 +1839,21 @@ final class DispatcherTests: XCTestCase {
         assertConsumed(send(tap, .keyUp, keyUpEvent(14, flags: [.maskCommand, .maskShift])))
         flushToggle()
         XCTAssertTrue(tap.inputMethodManager.isVietnamese)
+    }
+
+    func test_customHotkey_releasingModifiersFirstDoesNotTypeTheHeldKey() {
+        armCustomHotkey(keyCode: 14, flags: [.maskCommand, .maskShift])
+        assertConsumed(send(tap, .keyDown, keyDownEvent(14, flags: [.maskCommand, .maskShift])))
+        assertPassed(send(tap, .flagsChanged, keyUpEvent(55)))
+        let repeated = keyDownEvent(14, unicode: "e")
+        repeated.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        assertConsumed(send(tap, .keyDown, repeated))
+        assertConsumed(send(tap, .keyUp, keyUpEvent(14)))
+        XCTAssertTrue(sink.calls.isEmpty)
+        assertConsumed(send(tap, .keyDown, keyDownEvent(14, unicode: "e")))
+        XCTAssertEqual(sink.calls, [.text("e")])
+        flushToggle()
+        XCTAssertFalse(tap.inputMethodManager.isVietnamese)
     }
 
     func test_customHotkey_missingModifierPassesThrough() {
@@ -2328,9 +2403,11 @@ final class DispatcherTests: XCTestCase {
         }
         XCTAssertTrue(tap._engine.isComposing)
 
+        let priorResets = axInjector.resetCount
         tap.inputSourceActive = true
         XCTAssertFalse(tap._engine.isComposing, "hand-over must drop the composition")
         XCTAssertEqual(tap.editCaretBack, 0)
+        XCTAssertGreaterThan(axInjector.resetCount, priorResets)
 
         tap.inputSourceActive = false
         for (ch, keyCode) in zip("vieetj", [9, 8, 4, 4, 17, 38]) {
