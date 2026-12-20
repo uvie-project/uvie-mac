@@ -104,6 +104,274 @@ final class InputSourceComposerTests: XCTestCase {
         KeyInput(keyCode: 51, characters: nil, command: false, control: false, option: false)
     }
 
+    // A web editor can discard the preedit entirely. The address bar can
+    // instead finish it between keys and select an inline completion.
+    private final class ChromeField: FakeTextClient {
+        var dropsPreedit = true
+        var writes = [NSRange]()
+
+        init() { super.init(bundleID: "com.google.Chrome") }
+
+        override func setMarkedText(_ text: String) {
+            if !dropsPreedit { nativeInsert(text) }
+        }
+
+        override func insertText(_ text: String, replacementRange: NSRange) {
+            writes.append(replacementRange)
+            super.insertText(text, replacementRange: replacementRange)
+        }
+    }
+
+    func test_plainChromeWebShowsEachKeyWithoutWaitingForSpace() {
+        let composer = makeComposer(style: "plain")
+        let field = ChromeField()
+        for (key, expected) in zip("vieetj ", ["v", "vi", "vie", "viê", "viêt", "việt", "việt "]) {
+            type(String(key), composer, field)
+            XCTAssertEqual(field.text, expected)
+        }
+        XCTAssertTrue(field.underlinedFlags.isEmpty)
+        XCTAssertEqual(field.writes, [NSRange(location: 2, length: 1), NSRange(location: 2, length: 2)])
+    }
+
+    func test_plainChromeAddressBarReplacesSelectionAndInlineCompletionOnce() {
+        let composer = makeComposer(style: "plain")
+        let field = ChromeField()
+        field.dropsPreedit = false
+        field.nativeInsert("https://example.org")
+        field.select(field.caret)
+        type("vie", composer, field)
+        field.nativeInsert("tnam")
+        field.select(4)
+        type("etj", composer, field)
+        XCTAssertEqual(field.text, "việt")
+        XCTAssertTrue(field.underlinedFlags.isEmpty)
+        XCTAssertFalse(composer.handle(key: KeyInput(keyCode: 36, characters: "\r",
+            command: false, control: false, option: false), client: field))
+        XCTAssertEqual(field.text, "việt")
+    }
+
+    func test_plainChromeAddressAndSearchAreNotReplayedOnReturn() {
+        for (keys, expected) in [("https://www.google.com/", "https://www.google.com/"),
+                                 ("www.example.com/aa/ow", "www.example.com/aa/ow"),
+                                 ("http://example.org/dd/as", "http://example.org/dd/as"),
+                                 ("github.com/uvie-project/uvie-mac", "github.com/uvie-project/uvie-mac"),
+                                 ("hocj tieengs vieetj", "học tiếng việt")] {
+            let composer = makeComposer(style: "plain")
+            let field = ChromeField()
+            field.dropsPreedit = false
+            type(keys, composer, field)
+            let enter = KeyInput(keyCode: 36, characters: "\r", command: false, control: false, option: false)
+            XCTAssertFalse(composer.handle(key: enter, client: field))
+            composer.abandonWord(field)
+            XCTAssertEqual(field.text, expected)
+        }
+    }
+
+    func test_plainChromeLiteralAddressEndsAtWhitespaceOrFocusChange() {
+        let composer = makeComposer(style: "plain")
+        let first = ChromeField()
+        type("www https://www.example.org/aa vieetj www.example.org/ow", composer, first)
+        XCTAssertEqual(first.text, "ww https://www.example.org/aa việt www.example.org/ow")
+        let second = ChromeField()
+        type("vieetj", composer, second)
+        XCTAssertEqual(second.text, "việt")
+    }
+
+    func test_plainChromeDoesNotCarryURLModeIntoSameOffsetField() {
+        let composer = makeComposer(style: "plain")
+        let address = ChromeField()
+        type("https://example.org", composer, address)
+        let page = ChromeField()
+        let prefix = String(repeating: " ", count: address.caret)
+        page.nativeInsert(prefix)
+        type("vieetj", composer, page)
+        XCTAssertEqual(page.text, prefix + "việt")
+    }
+
+    func test_plainChromeURLWithCompletionAndCaseSensitivePath() {
+        UserDefaults.standard.set(true, forKey: DefaultsKey.uppercaseFirstChar)
+        let composer = makeComposer(style: "plain")
+        let field = ChromeField()
+        type("https://", composer, field)
+        field.nativeInsert("example.org")
+        field.select(11)
+        type("www.example.org/aA/dd?x=ow", composer, field)
+        XCTAssertTrue(field.text.hasSuffix("://www.example.org/aA/dd?x=ow"))
+        XCTAssertFalse(composer.engine.isComposing)
+    }
+
+    func test_plainChromeAddressBackspaceAndShortcutEndAtTheRightWord() {
+        let composer = makeComposer(style: "plain")
+        let field = ChromeField()
+        type("https://example.org/aaa", composer, field)
+        XCTAssertFalse(composer.handle(key: backspaceKey(), client: field))
+        field.nativeBackspace()
+        type("ow", composer, field)
+        XCTAssertEqual(field.text, "https://example.org/aaow")
+        let commandL = KeyInput(keyCode: 37, characters: "l", command: true, control: false, option: false)
+        XCTAssertFalse(composer.handle(key: commandL, client: field))
+        field.select(field.caret)
+        type("tieengs vieetj", composer, field)
+        XCTAssertEqual(field.text, "tiếng việt")
+    }
+
+    func test_plainChromeDoesNotFinalizeLostMarkOnStyleChange() {
+        let composer = makeComposer(style: "marked")
+        let page = FakeTextClient(bundleID: "com.google.Chrome")
+        type("tiee", composer, page)
+        UserDefaults.standard.set("plain", forKey: DefaultsKey.inputSourceStyle)
+        composer.reloadSettings()
+        let address = ChromeField()
+        type("vieetj", composer, address)
+        XCTAssertEqual(page.text, "tiê")
+        XCTAssertEqual(address.text, "việt")
+    }
+
+    func test_plainChromeFinalizesLiveMarkOnStyleChange() {
+        let composer = makeComposer(style: "marked")
+        let page = FakeTextClient(bundleID: "com.google.Chrome")
+        type("tiee", composer, page)
+        UserDefaults.standard.set("plain", forKey: DefaultsKey.inputSourceStyle)
+        composer.reloadSettings()
+        type(" vieetj", composer, page)
+        XCTAssertEqual(page.text, "tiê việt")
+        XCTAssertNil(page.markedRange)
+    }
+
+    func test_plainChromeNeverReplaysWordIntoAnotherField() {
+        let composer = makeComposer(style: "plain")
+        let page = ChromeField()
+        type("vieetj", composer, page)
+        let address = ChromeField()
+        address.nativeInsert("safe")
+        type("s ", composer, address)
+        composer.abandonWord(address)
+        XCTAssertEqual(address.text, "safes ")
+        XCTAssertTrue(address.writes.isEmpty)
+        XCTAssertEqual(page.text, "việt")
+    }
+
+    func test_plainChromeCanImmediatelyAccentFirstLetterInNewField() {
+        let composer = makeComposer(style: "plain")
+        let page = ChromeField()
+        type("vieetj", composer, page)
+        let address = ChromeField()
+        type("as", composer, address)
+        XCTAssertEqual(address.text, "á")
+        XCTAssertEqual(page.text, "việt")
+    }
+
+    func test_plainChromeStopsIfSelectionChangesDuringLookup() {
+        final class ChangingField: FakeTextClient {
+            override func text(in range: NSRange) -> String? {
+                let prior = super.text(in: range)
+                moveCaret(to: 0)
+                return prior
+            }
+        }
+        let composer = makeComposer(style: "plain")
+        let field = ChangingField(bundleID: "com.google.Chrome")
+        type("as", composer, field)
+        XCTAssertEqual(field.text, "sa")
+        XCTAssertFalse(composer.engine.isComposing)
+    }
+
+    func test_plainChromeInputExamplesAndRepeatedBoundaries() {
+        for (method, keys) in [("telex", "vieetj"), ("simpleTelex", "vieetj"), ("vni", "viet65")] {
+            UserDefaults.standard.set(method, forKey: DefaultsKey.inputMethod)
+            let composer = makeComposer(style: "plain")
+            let field = ChromeField()
+            type(String(repeating: keys + ", ", count: 50), composer, field)
+            XCTAssertEqual(field.text, String(repeating: "việt, ", count: 50), method)
+            XCTAssertTrue(field.underlinedFlags.isEmpty)
+        }
+    }
+
+    func test_plainChromeDoesNotRewriteTextBehindMovedCaret() {
+        let composer = makeComposer(style: "plain")
+        let field = ChromeField()
+        field.nativeInsert("a ")
+        type("a", composer, field)
+        field.moveCaret(to: 1)
+        type("s", composer, field)
+        composer.abandonWord(field)
+        XCTAssertEqual(field.text, "as a")
+        XCTAssertTrue(field.writes.isEmpty)
+    }
+
+    func test_plainChromeRevalidatesBeforeEditingOrRestoring() {
+        for key in [charKey("s"), backspaceKey(),
+                    KeyInput(keyCode: 53, characters: nil, command: false, control: false, option: false)] {
+            let composer = makeComposer(style: "plain")
+            let field = ChromeField()
+            type("aa", composer, field)
+            field.select(1)
+            field.nativeInsert("x")
+            XCTAssertFalse(composer.handle(key: key, client: field))
+            XCTAssertEqual(field.text, "x")
+            XCTAssertEqual(field.writes.count, 1)
+            XCTAssertFalse(composer.engine.isComposing)
+        }
+    }
+
+    func test_plainChromeBackspaceWithSuggestionAndCommandLStayNative() {
+        let composer = makeComposer(style: "plain")
+        let field = ChromeField()
+        type("vie", composer, field)
+        field.nativeInsert("tnam")
+        field.select(4)
+        XCTAssertFalse(composer.handle(key: backspaceKey(), client: field))
+        field.nativeBackspace()
+        XCTAssertEqual(field.text, "vie")
+        type("a", composer, field)
+        let commandL = KeyInput(keyCode: 37, characters: "l", command: true, control: false, option: false)
+        XCTAssertFalse(composer.handle(key: commandL, client: field))
+        XCTAssertTrue(field.writes.isEmpty)
+        field.select(field.caret)
+        type("asstra", composer, field)
+        XCTAssertEqual(field.text, "astra")
+    }
+
+    func test_plainChromeLaggingSelectionNeverSwallowsKeys() {
+        let composer = makeComposer(style: "plain")
+        let lagging = LaggingClient(bundleID: "com.google.Chrome")
+        type("ass ", composer, lagging)
+        XCTAssertEqual(lagging.text, "ass ")
+        XCTAssertTrue(lagging.underlinedFlags.isEmpty)
+        let next = ChromeField()
+        type("as", composer, next)
+        XCTAssertEqual(next.text, "á")
+        type(" vieetj ", composer, next)
+        XCTAssertTrue(next.text.hasSuffix(" việt "))
+    }
+
+    func test_plainChromeSettingsAndEscapeKeepOnlyTheActiveWord() {
+        let composer = makeComposer(style: "plain")
+        let field = ChromeField()
+        type("vieetj", composer, field)
+        let escape = KeyInput(keyCode: 53, characters: nil, command: false, control: false, option: false)
+        XCTAssertTrue(composer.handle(key: escape, client: field))
+        XCTAssertEqual(field.text, "vieetj")
+        type(" tiee", composer, field)
+        UserDefaults.standard.set("vni", forKey: DefaultsKey.inputMethod)
+        composer.reloadSettings()
+        type("a1", composer, field)
+        UserDefaults.standard.set(false, forKey: DefaultsKey.engineEnabled)
+        composer.reloadSettings()
+        type(" a1 ", composer, field)
+        XCTAssertEqual(field.text, "vieetj tiêá a1 ")
+        XCTAssertTrue(field.underlinedFlags.isEmpty)
+    }
+
+    func test_chromeExplicitMarkedModeStillComposes() {
+        let field = FakeTextClient(bundleID: "com.google.Chrome")
+        let composer = makeComposer(style: "marked")
+        type("vieetj", composer, field)
+        XCTAssertEqual(field.text, "việt")
+        XCTAssertEqual(field.underlinedFlags.last, true)
+        XCTAssertNotNil(field.markedRange)
+    }
+
     // MARK: - Cases
 
     func test_plainStyle_marksWithoutUnderline_markedStyleUnderlines() {

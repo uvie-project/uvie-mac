@@ -9,6 +9,23 @@ import InputMethodKit
 final class UVieInputController: IMKInputController {
     private lazy var composer = InputSourceComposer()
     private var settingsGeneration = InputSourceRuntime.settingsGeneration
+    private weak var previousClient: AnyObject?
+    private var previousClientID: String?
+
+    /// The address bar and the page can report identical text and selection.
+    /// Compare IMK identities on a sender change, not on every keystroke or
+    /// against the short-lived adapter. Never keep the old client alive.
+    private func adapter(for input: IMKTextInput) -> IMKClientAdapter {
+        if previousClient !== input as AnyObject {
+            let identifier = input.uniqueClientIdentifierString()
+            if identifier == nil || identifier != previousClientID {
+                composer.discardComposition()
+            }
+            previousClient = input as AnyObject
+            previousClientID = identifier
+        }
+        return IMKClientAdapter(input)
+    }
 
     private func refreshSettings() {
         composer.reloadSettings()
@@ -28,21 +45,25 @@ final class UVieInputController: IMKInputController {
         }
         return composer.handle(
             key: KeyInput(event: event),
-            client: IMKClientAdapter(input)
+            client: adapter(for: input)
         )
     }
 
-    override func commitComposition(_ sender: Any!) {
+    private func finishComposition(_ sender: Any?) {
         if let input = sender as? IMKTextInput {
-            composer.abandonWord(IMKClientAdapter(input))
+            composer.abandonWord(adapter(for: input))
+        } else {
+            composer.discardComposition()
         }
+    }
+
+    override func commitComposition(_ sender: Any!) {
+        finishComposition(sender)
         super.commitComposition(sender)
     }
 
     override func deactivateServer(_ sender: Any!) {
-        if let input = sender as? IMKTextInput {
-            composer.abandonWord(IMKClientAdapter(input))
-        }
+        finishComposition(sender)
         super.deactivateServer(sender)
     }
 

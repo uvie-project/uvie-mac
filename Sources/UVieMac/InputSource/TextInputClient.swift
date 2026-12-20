@@ -9,6 +9,10 @@ protocol TextInputClient: AnyObject {
     var clientBundleID: String { get }
     /// The current selection/caret. `location` is NSNotFound when unknown.
     func selectedRange() -> NSRange
+    /// Only the exact requested UTF-16 range is usable for a replacement.
+    func text(in range: NSRange) -> String?
+    /// The current field's marked range, if any.
+    var markedTextRange: NSRange { get }
     /// Insert final text. `NSRange(location: NSNotFound, length: 0)` inserts
     /// at the caret / replaces the marked text.
     func insertText(_ text: String, replacementRange: NSRange)
@@ -39,6 +43,15 @@ final class IMKClientAdapter: TextInputClient {
         client.selectedRange()
     }
 
+    var markedTextRange: NSRange { client.markedRange() }
+
+    func text(in range: NSRange) -> String? {
+        var actual = NSRange(location: NSNotFound, length: 0)
+        guard let text = client.string(from: range, actualRange: &actual),
+              actual == range, text.utf16.count == range.length else { return nil }
+        return text
+    }
+
     func insertText(_ text: String, replacementRange: NSRange) {
         client.insertText(text, replacementRange: replacementRange)
     }
@@ -48,8 +61,8 @@ final class IMKClientAdapter: TextInputClient {
     }
 
     func setMarkedText(_ text: String, underlined: Bool) {
-        // Clients draw the marked-text underline from the attributes they
-        // receive; an explicit `underlineStyle = none` removes it.
+        // Only clients that honor the attribute can hide a marked underline.
+        // Chrome plain mode must not call this method at all.
         let value: Any = underlined ? text : NSAttributedString(
             string: text,
             attributes: [

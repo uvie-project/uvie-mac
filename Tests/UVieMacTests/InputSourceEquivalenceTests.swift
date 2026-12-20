@@ -217,6 +217,11 @@ final class InputSourceEquivalenceTests: XCTestCase {
                                "style \(style) diverged on input: \(typed)",
                                file: file, line: line)
             }
+            let chrome = FakeTextClient(bundleID: "com.google.Chrome")
+            let viaChrome = typeThroughInputSource(typed, method: method, style: "plain", client: chrome)
+            let viaMarked = typeThroughInputSource(typed, method: method, style: "marked")
+            XCTAssertEqual(viaChrome, viaMarked, "Chrome plain: \(typed)", file: file, line: line)
+            XCTAssertTrue(chrome.underlinedFlags.isEmpty, file: file, line: line)
         }
     }
 
@@ -290,7 +295,8 @@ final class InputSourceEquivalenceTests: XCTestCase {
                                             file: StaticString = #filePath, line: UInt = #line) {
         for word in sentence.split(separator: " ").map(String.init) {
             for k in 1...word.count {
-                for style in ["plain", "marked", "direct"] {
+                for (style, app) in [("plain", "com.test.fake"), ("marked", "com.test.fake"),
+                                     ("direct", "com.test.fake"), ("plain", "com.google.Chrome")] {
                     // Set both defaults before typing. Changing the method
                     // mid-word notifies the live tap and resets its engine.
                     UserDefaults.standard.set(method.rawValue, forKey: DefaultsKey.inputMethod)
@@ -307,7 +313,7 @@ final class InputSourceEquivalenceTests: XCTestCase {
                                 flags: shifted ? [.maskShift] : [], unicode: String(ch))
                     }
                     let composer = InputSourceComposer()
-                    let client = FakeTextClient()
+                    let client = FakeTextClient(bundleID: app)
                     for ch in word {
                         let key = KeyInput(keyCode: inputSourceKeyCode(for: ch),
                                            characters: String(ch),
@@ -316,7 +322,7 @@ final class InputSourceEquivalenceTests: XCTestCase {
                             client.nativeInsert(String(ch))
                         }
                     }
-                    XCTAssertEqual(client.text, field.text, "Before deleting \(word) in \(style)",
+                    XCTAssertEqual(client.text, field.text, "Before deleting \(word) in \(app) \(style)",
                                    file: file, line: line)
                     // Same word typed on both sides - press backspace k times.
                     var bsCount = 0
@@ -325,7 +331,7 @@ final class InputSourceEquivalenceTests: XCTestCase {
                         composerBackspace(composer, client)
                         bsCount += 1
                         XCTAssertEqual(client.text, field.text,
-                                       "\(method) word \"\(word)\" style \(style) after backspace \(bsCount) of \(k)",
+                                       "\(method) word \"\(word)\" \(app) \(style) after backspace \(bsCount) of \(k)",
                                        file: file, line: line)
                     }
                 }

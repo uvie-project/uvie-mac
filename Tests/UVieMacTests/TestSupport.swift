@@ -259,6 +259,16 @@ class FakeTextClient: TextInputClient {
         NSRange(location: caret - selectionLength, length: selectionLength)
     }
 
+    var markedTextRange: NSRange {
+        guard let markedRange else { return NSRange(location: NSNotFound, length: 0) }
+        return NSRange(markedRange)
+    }
+
+    func text(in range: NSRange) -> String? {
+        guard let bounds = Range(range), bounds.upperBound <= store.utf16.count else { return nil }
+        return String(decoding: store.utf16[bounds], as: UTF16.self)
+    }
+
     /// Every `underlined` flag the composer passed, in call order.
     var underlinedFlags: [Bool] { store.underlinedFlags }
 
@@ -421,6 +431,8 @@ func makeEventTap(vietnamese: Bool = true) -> EventTap {
     let manager = InputMethodManager()
     manager.isVietnamese = vietnamese
     let tap = EventTap(inputMethodManager: manager)
+    // The reference tap must not hand off to the developer's live input source.
+    tap.inputSourceActive = false
     tap._engine.setInputMethod(.telex)
     tap.autoCapitalizeEnabled = false
     tap.autoDisableOnNonLatinLayout = false

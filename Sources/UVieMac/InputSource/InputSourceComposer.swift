@@ -37,15 +37,25 @@ final class InputSourceComposer {
         /// Marked (underlined) text - the stable default, works everywhere
         /// the text-input protocol is implemented.
         case marked
-        /// Marked text drawn WITHOUT the underline: same stable text-input
-        /// path as `.marked`, but the attributed marked string carries
-        /// `underlineStyle = none`, so the word looks like normal text.
+        /// No underline. Chrome needs committed text, other clients use
+        /// attributed marked text with the underline disabled.
         case plain
         /// Replace the word's UTF-16 range in place - no marked text. Falls
         /// back per-app to `.marked` when the client reports a selection
         /// state the replacement cannot trust.
         case direct
     }
+
+    private enum Rendering {
+        case marked, plain, direct, chrome
+    }
+
+    // Chrome's web view maps even underlineStyle=0 to a thin underline.
+    // Its address bar discards the attributes and adds its own underline.
+    private static let chromeClients = Set([
+        "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev",
+        "com.google.Chrome.canary", "org.chromium.Chromium",
+    ].flatMap { [$0, $0 + ".helper", $0 + ".helper.renderer"] })
 
     /// Cursor-moving / focus-moving / deletion keys that end the composing
     /// session without committing a boundary char. Mirrors the break-key set
@@ -69,12 +79,14 @@ final class InputSourceComposer {
     private var sentenceStartMemoryApp = ""
     /// The text currently shown as marked text ("" when none).
     private(set) var markedText = ""
-    /// The word currently on screen in `.direct` style and its UTF-16 length.
+    /// The word already committed to the field in direct and Chrome modes.
     private var directWord = ""
     private var directWordLength = 0
     /// The caret position the next `.direct` replacement expects to see -
     /// nil until the first replacement of the word lands.
     private var expectedCaret: Int?
+    /// Only the URL marker and its position are needed, not the address.
+    private var chromeURL: (marker: String, markerEnd: Int, caret: Int)?
     /// Bundle IDs that failed direct-mode preconditions in this process
     /// lifetime - they fall back to marked text from the next word on.
     private(set) var directUnsupported: Set<String> = []
@@ -102,7 +114,7 @@ final class InputSourceComposer {
         let newEnabled = defaults.bool(forKey: DefaultsKey.engineEnabled)
         let newStyle = Style(rawValue: defaults.string(forKey: DefaultsKey.inputSourceStyle) ?? Style.plain.rawValue)
             ?? .plain
-        let wordInProgress = engine.isComposing || !markedText.isEmpty || directWordLength > 0
+        let wordInProgress = engine.isComposing || !markedText.isEmpty || directWordLength > 0 || chromeURL != nil
         let changed = (loadedInputMethod != nil && loadedInputMethod != newMethod)
             || newEnabled != vietnameseEnabled
             || newStyle != style
@@ -125,10 +137,13 @@ final class InputSourceComposer {
         excludedApps = getExcludedApps().union(getBypassApps())
     }
 
-    /// The style used for this client: `.direct` only when configured and the
-    /// client has not failed direct-mode preconditions before.
-    private func effectiveStyle(for client: TextInputClient) -> Style {
-        if style == .direct && !directUnsupported.contains(client.clientBundleID) {
+    /// Old preferences can still request direct mode before Settings opens.
+    /// Never let its marked-text fallback reintroduce an underline in Chrome.
+    private func effectiveStyle(for bundleID: String) -> Rendering {
+        if style != .marked && Self.chromeClients.contains(bundleID) {
+            return .chrome
+        }
+        if style == .direct && !directUnsupported.contains(bundleID) {
             return .direct
         }
         // A direct-mode failure falls back to the no-underline marked text
@@ -143,11 +158,16 @@ final class InputSourceComposer {
     /// Handle one key. Returns true when the key was consumed by the
     /// composer (the client must not process it further).
     func handle(key: KeyInput, client: TextInputClient) -> Bool {
-        finalizePendingMarkedText(client)
-        syncSentenceApp(to: client.clientBundleID)
+        let bundleID = client.clientBundleID
+        if !sentenceStartMemoryApp.isEmpty && bundleID != sentenceStartMemoryApp {
+            discardComposition()
+        }
+        let rendering = effectiveStyle(for: bundleID)
+        finalizePendingMarkedText(client, style: rendering)
+        syncSentenceApp(to: bundleID)
 
         // An app the user excluded: finalize and pass through natively.
-        guard !excludedApps.contains(client.clientBundleID) else {
+        guard !excludedApps.contains(bundleID) else {
             flush(client)
             return false
         }
@@ -167,6 +187,8 @@ final class InputSourceComposer {
             return handleEnglishMode(key: key, client: client)
         }
 
+        if continueChromeURL(key: key, client: client) { return false }
+
         switch key.keyCode {
         case 51: // Backspace
             if !engine.isComposing {
@@ -185,13 +207,11 @@ final class InputSourceComposer {
                     if bs > 0 || !out.isEmpty || !engine.isComposing { break }
                 }
             }
-            if !engine.isComposing {
-                // The drain emptied the word - clear whatever is shown.
-                renderShownWord("", style: effectiveStyle(for: client), client: client)
-                clearCompositionState()
-                return true
-            }
-            return renderCurrentWord(style: effectiveStyle(for: client), client: client)
+            let empty = !engine.isComposing
+            let consumed = renderShownWord(empty ? "" : engine.currentOutput(), key: key,
+                                           style: rendering, client: client)
+            if empty { clearCompositionState() }
+            return consumed
 
         case 53: // Escape
             // EVKey-style restore: replace the rendered word with the literal
@@ -201,7 +221,7 @@ final class InputSourceComposer {
                 let out = engine.currentOutput()
                 let raw = engine.rawChars()
                 if !raw.isEmpty, raw != out {
-                    if restoreWord(raw, style: effectiveStyle(for: client), client: client) {
+                    if restoreWord(raw, style: rendering, client: client) {
                         engine.reset()
                         clearCompositionState()
                         return true
@@ -215,7 +235,7 @@ final class InputSourceComposer {
             return false
 
         case 36, 76: // Return, keypad Enter
-            commitWord(boundary: "\n", client: client)
+            commitWord(boundary: "\n", style: rendering, client: client)
             // No post-commit caret tracking in this mode - the engine starts
             // a fresh sentence (mirrors the tap's Enter handling).
             engine.reset()
@@ -252,18 +272,22 @@ final class InputSourceComposer {
         // separator the same way the tap's `afterWordBreak` does, and let the
         // app insert the character natively.
         if ch.isWhitespace || (!ch.isLetter && !ch.isNumber) {
+            if rendering == .chrome, ch == "/" || ch == ".",
+               let consumed = beginChromeURL(on: ch, key: key, client: client) {
+                return consumed
+            }
             // Macro expansion on Space - same conditions as `handleSpace`.
             if ch == " ", macroManager.isEnabled() {
                 let currentText = engine.committedText() + engine.currentOutput()
                 if let expansion = macroManager.findExpansion(for: currentText) {
-                    replaceWord(with: expansion, style: effectiveStyle(for: client), client: client)
+                    replaceWord(with: expansion, style: rendering, client: client)
                     engine.reset()
                     clearCompositionState()
                     return false // the space lands natively after the expansion
                 }
             }
             let wasComposing = engine.isComposing
-            commitWord(boundary: ch, client: client)
+            commitWord(boundary: ch, style: rendering, client: client)
             updateSentenceStartState(after: ch)
             // No caret tracking here, so the tap's idle-caret branches map to:
             // a separator right after the just-committed word (or inside its
@@ -286,28 +310,73 @@ final class InputSourceComposer {
             flush(client)
             return false
         }
-        return renderCurrentWord(style: effectiveStyle(for: client), client: client)
+        return renderShownWord(engine.currentOutput(), key: key, style: rendering, client: client)
     }
 
     // MARK: - Rendering
 
-    /// Show the engine's current word on the client after a feed/backspace.
-    /// Returns false when the direct-mode preconditions fail - the key is
-    /// passed through natively and the app falls back to marked text for
-    /// the next word.
-    private func renderCurrentWord(style: Style, client: TextInputClient) -> Bool {
-        renderShownWord(engine.currentOutput(), style: style, client: client)
+    /// A repeated Telex modifier normally cancels itself ("www" -> "ww").
+    /// Only a confirmed URL prefix makes the following keys literal. Return
+    /// nil for ordinary punctuation so normal word commits still run.
+    private func beginChromeURL(on ch: Character, key: KeyInput, client: TextInputClient) -> Bool? {
+        let marker: String
+        let end: Int
+        let consumed: Bool
+        if ch == "/" {
+            guard !engine.isComposing, engine.trailingGap == 2 else { return nil }
+            let sel = client.selectedRange()
+            guard sel.location >= 2, sel.location < Int(UInt32.max),
+                  client.text(in: NSRange(location: sel.location - 2, length: 2)) == ":/",
+                  client.selectedRange() == sel else { return nil }
+            marker = "://"
+            end = sel.location + 1
+            consumed = false
+        } else {
+            let raw = engine.rawChars()
+            guard raw.lowercased() == "www" else { return nil }
+            // Restore the prefix and type its dot in one edit, including
+            // any highlighted completion the dot would replace.
+            marker = raw + "."
+            consumed = renderChrome(marker, key: key, client: client)
+            guard let expectedCaret else { return consumed }
+            end = expectedCaret
+        }
+        discardComposition()
+        chromeURL = (marker, end, end)
+        isAtSentenceStart = false
+        return consumed
     }
 
-    /// Show `word` on the client (marked text, or a direct tail replacement).
-    /// Returns false on a failed direct-mode precondition.
-    @discardableResult
-    private func renderShownWord(_ word: String, style: Style, client: TextInputClient) -> Bool {
+    private func continueChromeURL(key: KeyInput, client: TextInputClient) -> Bool {
+        guard var url = chromeURL else { return false }
+        chromeURL = nil
+        let sel = client.selectedRange()
+        // The address bar and the next web field may have the same caret.
+        let length = url.marker.utf16.count
+        guard sel.location == url.caret,
+              client.text(in: NSRange(location: url.markerEnd - length, length: length)) == url.marker else {
+            return false
+        }
+        if key.keyCode == 51 {
+            if sel.length == 0 { url.caret -= 1 }
+        } else {
+            guard let chars = key.characters, chars.count == 1, let byte = chars.first?.asciiValue,
+                  (33...126).contains(byte), !Self.flushKeyCodes.contains(key.keyCode) else { return false }
+            url.caret += 1
+        }
+        if url.caret >= url.markerEnd { chromeURL = url }
+        return true
+    }
+
+    /// Return false when the client should handle the original key itself.
+    private func renderShownWord(_ word: String, key: KeyInput, style: Rendering, client: TextInputClient) -> Bool {
         switch style {
         case .marked, .plain:
             client.setMarkedText(word, underlined: style != .plain)
             markedText = word
             return true
+        case .chrome:
+            return renderChrome(word, key: key, client: client)
         case .direct:
             let old = directWordLength
             let sel = client.selectedRange()
@@ -327,10 +396,71 @@ final class InputSourceComposer {
         }
     }
 
+    /// Ordinary typing and single-character deletes stay native, including
+    /// Chrome's selection and autocomplete handling. Only a conversion needs
+    /// an IMK edit. Never replay a full preedit when the renderer is behind.
+    private func renderChrome(_ word: String, key: KeyInput? = nil, client: TextInputClient) -> Bool {
+        let sel = client.selectedRange()
+        let typing = key != nil && key?.keyCode != 51
+        guard sel.location >= 0, sel.location < Int(UInt32.max),
+              sel.length >= 0, sel.length < Int(UInt32.max) - sel.location,
+              sel.length == 0 || typing else {
+            discardComposition()
+            return false
+        }
+        if let expectedCaret, expectedCaret != sel.location {
+            // A click can switch fields without ending the IMK session.
+            // Let Chrome type this key and track it as a fresh word so the
+            // very next key can accent it. Never replay the previous word.
+            discardComposition()
+            if typing, let ch = key?.characters?.first, ch.isLetter || ch.isNumber {
+                let (removed, output) = engine.feed(char: ch)
+                if removed == 0 && output == String(ch) {
+                    directWord = output
+                    directWordLength = output.utf16.count
+                    self.expectedCaret = sel.location + directWordLength
+                } else {
+                    engine.reset()
+                }
+            }
+            return false
+        }
+
+        let start = sel.location - directWordLength
+        let (tail, removed) = divergentTail(from: directWord, to: word)
+        let nativeAppend = typing && removed == 0 && key?.characters == tail
+        let nativeDelete = key?.keyCode == 51 && removed == 1 && tail.isEmpty
+        if !nativeAppend && !nativeDelete {
+            if directWordLength > 0 {
+                // Validate the entire edit, including an inline completion.
+                // A stale length must never extend a replacement past the field.
+                let previous = NSRange(location: start, length: directWordLength + sel.length)
+                guard sel.length <= 2048, let text = client.text(in: previous),
+                      text.utf16.prefix(directWordLength).elementsEqual(directWord.utf16),
+                      client.selectedRange() == sel else {
+                    discardComposition()
+                    return false
+                }
+            }
+            // A printable key replaces the highlighted completion too. Never
+            // extend a Backspace, Escape or boundary edit into a selection.
+            let range = removed == 0
+                ? NSRange(location: NSNotFound, length: 0)
+                : NSRange(location: sel.location - removed, length: removed + sel.length)
+            if removed != 0 || !tail.isEmpty {
+                client.insertText(tail, replacementRange: range)
+            }
+        }
+        directWord = word
+        directWordLength = word.utf16.count
+        expectedCaret = start + directWordLength
+        return !nativeAppend && !nativeDelete
+    }
+
     /// Commit the composing word, if any, and finalize it on screen.
     /// `boundary` is the separator key that ended the word - the engine's
     /// commit rules (spelling, English restore) apply only here.
-    private func commitWord(boundary: Character, client: TextInputClient) {
+    private func commitWord(boundary: Character, style: Rendering, client: TextInputClient) {
         guard engine.isComposing else {
             // Nothing composing: a leftover marked text still gets finalized.
             if !markedText.isEmpty {
@@ -339,13 +469,15 @@ final class InputSourceComposer {
             }
             return
         }
-        let style = effectiveStyle(for: client)
         let shown = engine.currentOutput()
         let (bs, out) = engine.commitWith(boundary: boundary)
         let shownChars = Array(shown)
         guard bs <= shownChars.count else {
             // A cross-word retro rewrite reaching older committed words.
             switch style {
+            case .chrome:
+                // Only the current word has an anchor and can be verified.
+                discardComposition()
             case .direct:
                 let sel = client.selectedRange()
                 guard directPreconditionsHold(sel: sel, wordLength: bs) else {
@@ -370,6 +502,11 @@ final class InputSourceComposer {
         // is passed through to the app, never part of it.
         let final = String(shownChars.dropLast(bs)) + out
         switch style {
+        case .chrome:
+            if final != directWord {
+                _ = renderChrome(final, client: client)
+            }
+            clearDirectState()
         case .marked, .plain:
             client.insertText(final, replacementRange: NSRange(location: NSNotFound, length: 0))
             markedText = ""
@@ -395,25 +532,44 @@ final class InputSourceComposer {
     /// exactly as rendered - a flush is not a word boundary, so the
     /// engine's commit rules (which can restore raw keystrokes) never run.
     func flush(_ client: TextInputClient) {
-        finalizePendingMarkedText(client)
-        finalizeShown(client, style: effectiveStyle(for: client))
+        let bundleID = client.clientBundleID
+        guard sentenceStartMemoryApp.isEmpty || sentenceStartMemoryApp == bundleID else {
+            discardComposition()
+            return
+        }
+        let rendering = effectiveStyle(for: bundleID)
+        finalizePendingMarkedText(client, style: rendering)
+        finalizeShown(client, style: rendering)
     }
 
     /// An interrupted marked word becomes final text exactly as shown the
     /// first time a client is available again.
-    private func finalizePendingMarkedText(_ client: TextInputClient) {
+    private func finalizePendingMarkedText(_ client: TextInputClient, style: Rendering) {
         guard pendingMarkedFinalize else { return }
+        // The user may have moved from a web field to the address bar while
+        // switching to plain mode. Do not commit a lost mark at the new caret.
+        if style == .chrome {
+            let range = client.markedTextRange
+            guard range.location != NSNotFound, range.length == markedText.utf16.count,
+                  client.text(in: range) == markedText, client.markedTextRange == range else {
+                discardComposition()
+                return
+            }
+        }
         client.insertText(markedText, replacementRange: NSRange(location: NSNotFound, length: 0))
         markedText = ""
         pendingMarkedFinalize = false
     }
 
     /// Finalize the shown word and drop every engine and render state.
-    private func finalizeShown(_ client: TextInputClient, style: Style) {
-        if style != .direct, !markedText.isEmpty {
+    private func finalizeShown(_ client: TextInputClient, style: Rendering) {
+        if style == .marked || style == .plain, !markedText.isEmpty {
             client.insertText(markedText, replacementRange: NSRange(location: NSNotFound, length: 0))
         }
-        // .direct: the word is already final text - nothing to write.
+        discardComposition()
+    }
+
+    func discardComposition() {
         engine.reset()
         clearCompositionState()
     }
@@ -463,6 +619,7 @@ final class InputSourceComposer {
         directWord = ""
         directWordLength = 0
         expectedCaret = nil
+        chromeURL = nil
     }
 
     private func clearCompositionState() {
@@ -473,8 +630,10 @@ final class InputSourceComposer {
 
     /// Escape restore: replace the whole on-screen word with `text` as final
     /// text. Returns false when direct-mode preconditions fail.
-    private func restoreWord(_ text: String, style: Style, client: TextInputClient) -> Bool {
+    private func restoreWord(_ text: String, style: Rendering, client: TextInputClient) -> Bool {
         switch style {
+        case .chrome:
+            return renderChrome(text, client: client)
         case .marked, .plain:
             client.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
             return true
@@ -498,7 +657,7 @@ final class InputSourceComposer {
     /// Marked text is replaced through the insert-with-no-range contract;
     /// a direct word is swapped as one range. On a failed direct
     /// precondition nothing is replaced and the app is marked unsupported.
-    private func replaceWord(with text: String, style: Style, client: TextInputClient) {
+    private func replaceWord(with text: String, style: Rendering, client: TextInputClient) {
         _ = restoreWord(text, style: style, client: client)
     }
 
