@@ -332,21 +332,20 @@ jobs:
             > This build embeds the [uvie-rs](https://github.com/uvie-project/uvie-rs) engine as a prebuilt static library.
             > In-app updates are powered by [Sparkle](https://sparkle-project.org).
 
-      # ── 11. Publish appcast.xml to gh-pages (orphan branch) ─────────────
-      # Force-push a single-file orphan branch so GitHub Pages serves the
-      # latest appcast.xml without polluting main's commit history.
+      # Keep feed history and let a concurrent publication reject this push.
       - name: Publish appcast.xml to gh-pages
+        if: github.event_name == 'push' || !inputs.draft
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          # Copy appcast.xml to a temp location before wiping the tree
-          cp appcast.xml /tmp/appcast.xml
-
-          # Create orphan branch gh-pages with only appcast.xml
-          git checkout --orphan gh-pages
-          git rm -rf . 2>/dev/null || true
-          cp /tmp/appcast.xml appcast.xml
-          git add appcast.xml
-          git commit -m "appcast.xml for ${APP_VERSION}"
-          git push origin gh-pages --force
+          git fetch origin refs/heads/gh-pages
+          git worktree add --detach "$RUNNER_TEMP/feed" FETCH_HEAD
+          current=$(xmllint --xpath 'string(//*[local-name()="version"][1])' "$RUNNER_TEMP/feed/appcast.xml")
+          if [[ "$current" -ge "$BUILD_NUM" ]]; then
+            echo "::error::The published Sparkle build is already at or ahead of this build."
+            exit 1
+          fi
+          cp appcast.xml "$RUNNER_TEMP/feed/appcast.xml"
+          git -C "$RUNNER_TEMP/feed" add appcast.xml
+          git -C "$RUNNER_TEMP/feed" commit -m "chore: publish appcast for ${APP_VERSION}"
+          git -C "$RUNNER_TEMP/feed" push origin HEAD:refs/heads/gh-pages

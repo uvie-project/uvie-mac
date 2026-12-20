@@ -41,21 +41,20 @@ xcrun llvm-cov report .build/debug/UVieMacPackageTests.xctest/Contents/MacOS/UVi
 
 `.github/workflows/release.yml` (triggered by the tag) then builds arm64 +
 x86_64, lipos, signs, **notarizes**, packages the DMG + the Sparkle zip,
-generates the appcast entry, **publishes the GitHub release**, and force-pushes
-`appcast.xml` to an orphan `gh-pages` branch that GitHub Pages serves at
+generates the appcast entry, **publishes the GitHub release**, and pushes
+`appcast.xml` to a dedicated `gh-pages` branch that GitHub Pages serves at
 `https://uvie-project.github.io/uvie-mac/appcast.xml` (`SUFeedURL`).
 
 - Tag pushes publish immediately. `workflow_dispatch` keeps the `draft` input
-  (default true) for a dry run — a draft release would leave the live feed
-  advertising a zip that 404s for every user.
+  (default true) for a dry run without updating the live feed.
 - The appcast entry carries **embedded release notes** (`<description>`, built
   from the commit subjects since the previous tag). Do NOT also emit a
   `<sparkle:releaseNotesLink>`: Sparkle prefers the link and would load the
   whole GitHub release page (a heavy SPA) inside the update dialog. With
   neither, the dialog's release-notes pane spins forever ("loading never
   stops, no content") even though the update still installs.
-- `gh-pages` is a single-file orphan branch force-pushed each release, so the
-  feed only ever holds the newest `<item>`.
+- `gh-pages` advances by fast-forward only. The feed holds the newest
+  `<item>` and previous files remain available in Git history.
 - Re-running a failed job is safe (fresh checkout per run). Transient
   `uploads.github.com` connect timeouts have been seen at the asset-upload
   step — just re-run the job.
@@ -348,9 +347,11 @@ installed and the event tap behaves exactly as in v2.
   a distributed notification on every defaults / language change and the IM
   reloads. The Vietnamese/English flag and the per-app memory stay owned by
   the app process (`InputMethodManager` + `MemoryManager`).
-- **Rendering** (`InputSourceComposer`, unit-tested against a fake text
-  field): `marked` style shows the word as marked text and commits it on a
-  boundary; `direct` style replaces the word's UTF-16 tail in place and
+- **Rendering** (`InputSourceComposer`): `plain` uses native typing and
+  verified UTF-16 edits in Chrome, including for the legacy `direct` setting.
+  Other clients receive attributed marked text with the underline disabled.
+  `marked` explicitly requests composition. Outside Chrome, legacy `direct`
+  style replaces the word's UTF-16 tail in place and
   falls back to marked text per app as soon as the client's selection does
   not match the expected caret (asynchronous clients, ignored replacement
   ranges) - it never replaces text on a failed precondition.
