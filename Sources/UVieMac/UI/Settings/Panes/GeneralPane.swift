@@ -41,7 +41,9 @@ struct GeneralPane: View {
                             icon: "exclamationmark.triangle.fill",
                             tint: .orange,
                             title: "UVie chưa có quyền Trợ năng",
-                            message: "Thiếu quyền này UVie không đọc được phím bạn bấm, nên chưa gõ được tiếng Việt.",
+                            message: layoutMonitor.isUVieInputSourceActive
+                                ? "macOS đã chọn nguồn nhập UVie. Cấp quyền để dùng phím tắt và gõ với ABC."
+                                : "Cấp quyền để gõ với ABC, hoặc chọn nguồn nhập UVie trong mục Hệ thống.",
                             actionTitle: "Mở cài đặt Trợ năng",
                             action: { AccessibilityChecker.openPrivacySettings() }
                         )
@@ -51,7 +53,7 @@ struct GeneralPane: View {
                             icon: "exclamationmark.triangle.fill",
                             tint: .orange,
                             title: "UVie chưa có quyền Input Monitoring",
-                            message: "Từ macOS 15, UVie cần thêm quyền này để đọc phím bạn bấm.",
+                            message: "Từ macOS 15, cách gõ với ABC cần thêm quyền này. Nguồn nhập UVie không cần quyền này.",
                             actionTitle: "Mở cài đặt Input Monitoring",
                             action: { AccessibilityChecker.openInputMonitoringSettings() }
                         )

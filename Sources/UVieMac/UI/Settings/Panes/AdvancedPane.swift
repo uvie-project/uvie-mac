@@ -6,6 +6,9 @@ struct AdvancedPane: View {
     @AppStorage(DefaultsKey.autoDisableOnNonLatinLayout) private var autoDisableOnNonLatinLayout: Bool = false
     @AppStorage(DefaultsKey.inputSourceModeEnabled) private var inputSourceModeFlag: Bool = false
     @AppStorage(DefaultsKey.inputSourceStyle) private var inputSourceStyle: String = "plain"
+    @AppStorage(DefaultsKey.engineEnabled) private var vietnameseEnabled = true
+    @AppStorage(DefaultsKey.inputMethod) private var inputMethod = "telex"
+    @State private var sample = ""
     @StateObject private var launchAtLogin = LaunchAtLoginManager.shared
     @ObservedObject private var inputSourceMode = InputSourceModeController.shared
 
@@ -20,17 +23,29 @@ struct AdvancedPane: View {
 
     private var inputSourceStatusText: String {
         switch inputSourceMode.state {
-        case .off: return "Đang tắt"
-        case .installing: return "Đang cài đặt…"
-        case .active: return "macOS đang dùng UVie."
-        case .standby: return "macOS đang dùng nguồn nhập khác."
+        case .off: return "Đang dùng cách gõ thông thường. Bạn vẫn có thể gõ tiếng Việt với bàn phím ABC."
+        case .installing: return "Đang cài và chọn nguồn nhập UVie…"
+        case .active:
+            return vietnameseEnabled
+                ? "Đã chọn UVie và bật tiếng Việt. Để đổi ngôn ngữ, mở menu V/E."
+                : "Đã chọn UVie nhưng đang ở chế độ tiếng Anh."
+        case .standby: return "macOS đang dùng nguồn nhập khác. Chọn lại UVie để dùng chế độ này."
         case .failed(let message): return message
         case .unavailable: return "Không dùng được trong bản dev"
         }
     }
 
+    private var typingExample: String {
+        switch inputMethod {
+        case "vni": return "VNI: gõ viet65 để được “việt”."
+        case "simpleTelex": return "Simple Telex: gõ vieetj để được “việt”."
+        default: return "Telex: gõ vieetj để được “việt”."
+        }
+    }
+
     var body: some View {
         PaneScroll {
+            inputSourceSection
             PaneSection("Khởi động") {
                 SettingsCard {
                     HStack(alignment: .center, spacing: 12) {
@@ -85,62 +100,81 @@ struct AdvancedPane: View {
                     }
                 }
             }
+        }
+    }
 
-            PaneSection("Bộ gõ hệ thống") {
-                SettingsCard {
-                    SToggleRow("keyboard.badge.ellipsis",
-                                "Dùng UVie làm nguồn nhập",
-                                "UVie tự chọn nguồn nhập khi bật. Không cần bật thêm Telex của Apple.",
-                                inputSourceToggle)
-                    if inputSourceModeFlag {
-                        SCardDivider()
-                        HStack(spacing: 12) {
-                            Image(systemName: "textformat.alt")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 24)
-                            Text("Kiểu hiển thị")
-                                .font(.system(size: 13, weight: .medium))
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer()
-                            Picker("Kiểu hiển thị", selection: $inputSourceStyle) {
-                                Text("Không gạch chân").tag("plain")
-                                Text("Có gạch chân").tag("marked")
-                            }
-                            .pickerStyle(.menu)
-                            .labelsHidden()
-                            .frame(width: 170)
-                            .onAppear {
-                                // Migrate the retired direct style to plain marked text.
-                                if inputSourceStyle == "direct" { inputSourceStyle = "plain" }
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
+    private var inputSourceSection: some View {
+        PaneSection("Nguồn nhập macOS") {
+            SettingsCard {
+                SToggleRow("keyboard.badge.ellipsis",
+                            "Dùng UVie làm nguồn nhập",
+                            "Bật để chọn UVie, tắt để về bàn phím trước. Không cần thêm Telex của Apple.",
+                            inputSourceToggle)
+                SCardDivider()
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Image(systemName: inputSourceMode.state == .active ? "checkmark.circle" : "info.circle")
+                        .frame(width: 24)
+                        .accessibilityHidden(true)
+                    Text(inputSourceStatusText)
+                        .font(.system(size: 12))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    if inputSourceMode.canReselect {
+                        Button("Chọn UVie") { inputSourceMode.selectIfNeeded() }
+                            .fixedSize()
+                    } else if inputSourceMode.state == .installing {
+                        ProgressView().controlSize(.small)
+                    } else if inputSourceMode.state == .active && !vietnameseEnabled {
+                        Button("Bật tiếng Việt") { vietnameseEnabled = true }
+                            .fixedSize()
                     }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                if inputSourceModeFlag {
                     SCardDivider()
                     HStack(spacing: 12) {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 15, weight: .medium))
+                        Image(systemName: "textformat.alt")
                             .foregroundStyle(.secondary)
                             .frame(width: 24)
-                        Text(inputSourceStatusText)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 8)
-                        if inputSourceMode.canReselect {
-                            Button("Chọn UVie") { inputSourceMode.selectIfNeeded() }
-                                .fixedSize()
+                        Text("Kiểu hiển thị")
+                            .font(.system(size: 13, weight: .medium))
+                        Spacer()
+                        Picker("Kiểu hiển thị", selection: $inputSourceStyle) {
+                            Text("Không gạch chân").tag("plain")
+                            Text("Có gạch chân").tag("marked")
                         }
-                        if inputSourceMode.state == .installing {
-                            ProgressView().controlSize(.small)
-                        } else if inputSourceMode.hasInstalledBundle {
-                            Button("Gỡ bộ gõ") {
-                                inputSourceMode.uninstall()
-                            }
-                            .font(.system(size: 12))
-                            .fixedSize()
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .frame(width: 170)
+                        .onAppear {
+                            if inputSourceStyle == "direct" { inputSourceStyle = "plain" }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    if inputSourceMode.state == .active && vietnameseEnabled {
+                        SCardDivider()
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(typingExample)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            TextField("Gõ thử tại đây", text: $sample)
+                                .textFieldStyle(.roundedBorder)
+                                .disableAutocorrection(true)
+                                .accessibilityHint(Text(typingExample))
+                                .onDisappear { sample = "" }
+                        }
+                        .padding(.leading, 50)
+                        .padding(.trailing, 14)
+                        .padding(.vertical, 11)
+                    }
+                } else if inputSourceMode.hasInstalledBundle {
+                    SCardDivider()
+                    HStack {
+                        Spacer()
+                        Button("Gỡ nguồn nhập UVie", role: .destructive) {
+                            inputSourceMode.uninstall()
                         }
                     }
                     .padding(.horizontal, 14)

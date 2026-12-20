@@ -52,7 +52,7 @@ struct MenuBarPopoverView: View {
             Text("UVie for Mac")
                 .font(.system(size: 13, weight: .semibold))
             Spacer()
-            Text(layoutMonitor.isUVieInputSourceActive ? "UVie IMK" : "v\(AppVersion.version)")
+            Text(layoutMonitor.isUVieInputSourceActive ? "Nguồn nhập: UVie" : "v\(AppVersion.version)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .help(AppVersion.fullVersion)
