@@ -48,9 +48,11 @@ enum AppDefaults {
     /// intercepts keystrokes, consumes the original keyDown, and posts a
     /// synthetic replacement that the Simulator host receives but never
     /// delivers to the simulated device, making typing impossible.
-    /// RustDesk (`com.carriez.RustDesk`) forwards physical hardware keyCodes
-    /// and keyUp events to remote sessions and drops or mangles `virtualKey: 0`
-    /// synthetic Unicode events, causing swallowed characters.
+    /// RustDesk (`com.carriez.RustDesk`), Flutter macOS Runner
+    /// (`com.carriez.flutterHbb`), and RustDesk Gold (`com.thinhnnd.rustdesk`)
+    /// forward physical hardware keyCodes and keyUp events to remote sessions
+    /// and drop or mangle `virtualKey: 0` synthetic Unicode events, causing
+    /// swallowed characters.
     static let bypassApps: Set<String> = [
         "com.apple.loginwindow",
         "com.apple.securityagent",
@@ -58,6 +60,8 @@ enum AppDefaults {
         "com.apple.systemuiserver",
         "com.apple.iphonesimulator",
         "com.carriez.RustDesk",
+        "com.carriez.flutterHbb",
+        "com.thinhnnd.rustdesk",
     ]
 
     /// Apps that need Accessibility text injection instead of CGEventTap.

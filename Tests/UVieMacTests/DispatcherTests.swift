@@ -2546,20 +2546,29 @@ final class DispatcherTests: XCTestCase {
 
     func test_rustDesk_bypassesIME_inVietnameseAndEnglishModes() {
         tap.cachedBypassApps = defaultBypassApps
-        detector.bundleID = "com.carriez.RustDesk"
+        let bundleIDs = [
+            "com.carriez.RustDesk",
+            "com.carriez.flutterHbb",
+            "com.thinhnnd.rustdesk",
+        ]
 
-        // Vietnamese mode: keys pass through untouched, no synthetic output
-        for ch in "vieetj" {
-            assertPassed(send(tap, .keyDown, keyDownEvent(keyCode(for: ch), unicode: String(ch))))
+        for bundleID in bundleIDs {
+            detector.bundleID = bundleID
+            tap.inputMethodManager.isVietnamese = true
+
+            // Vietnamese mode: keys pass through untouched, no synthetic output
+            for ch in "vieetj" {
+                assertPassed(send(tap, .keyDown, keyDownEvent(keyCode(for: ch), unicode: String(ch))))
+            }
+            XCTAssertTrue(sink.calls.isEmpty, "\(bundleID) must bypass IME in Vietnamese mode")
+            XCTAssertFalse(tap._engine.isComposing)
+
+            // English mode: keys also pass through untouched
+            tap.inputMethodManager.isVietnamese = false
+            assertPassed(send(tap, .keyDown, keyDownEvent(9, unicode: "v")))
+            assertPassed(send(tap, .keyUp, keyUpEvent(9, unicode: "v")))
+            XCTAssertTrue(sink.calls.isEmpty, "\(bundleID) must bypass IME in English mode")
         }
-        XCTAssertTrue(sink.calls.isEmpty, "RustDesk must bypass IME in Vietnamese mode")
-        XCTAssertFalse(tap._engine.isComposing)
-
-        // English mode: keys also pass through untouched
-        tap.inputMethodManager.isVietnamese = false
-        assertPassed(send(tap, .keyDown, keyDownEvent(9, unicode: "v")))
-        assertPassed(send(tap, .keyUp, keyUpEvent(9, unicode: "v")))
-        XCTAssertTrue(sink.calls.isEmpty, "RustDesk must bypass IME in English mode")
     }
 
     func test_charPunctRepost_balancesKeyUpViaPassedThroughKeys() {
